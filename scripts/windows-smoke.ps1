@@ -30,6 +30,7 @@ public static class Win {
     static string Class(IntPtr window) { var text = new StringBuilder(256); GetClassName(window, text, 256); return text.ToString(); }
     public static RECT Rect(IntPtr window) { RECT rect; GetWindowRect(window, out rect); return rect; }
     public static uint Foreground() { uint process; GetWindowThreadProcessId(GetForegroundWindow(), out process); return process; }
+    public static string ForegroundName() { var window = GetForegroundWindow(); return Class(window) + " '" + Text(window) + "'"; }
     public static IntPtr Find(string title) {
         var found = IntPtr.Zero;
         EnumWindows((window, data) => {
@@ -416,8 +417,15 @@ Check '최소화하면 숨고, 트레이 아이콘에 마우스를 올린 동안
     Press $widgetTitle '최소화'
     Wait-For 5 '위젯 숨김' $hidden | Out-Null
     if ((Settings).visible) { throw '최소화한 상태가 저장되지 않음' }
-    # 설정 창이 열려 있으면 이 앱이 이미 포커스를 갖고 있어, 위젯이 포커스를 뺏는지 알 수 없다.
     Close-Settings
+    # 다른 창에 글을 쓰던 중에 위젯이 포커스를 뺏는지 본다.
+    $typing = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-Command', @'
+"Add-Type -AssemblyName System.Windows.Forms; $f = [Windows.Forms.Form]@{ Text = 'typing'; TopMost = $true; StartPosition = 'Manual'; Left = 60; Top = 60 }; $f.Controls.Add([Windows.Forms.TextBox]@{ Dock = 'Top' }); [Windows.Forms.Application]::Run($f)"
+'@
+    $form = [Win]::Rect((Window 'typing' 30))
+    [Win]::Move([int](($form.L + $form.R) / 2), $form.T + 45); Start-Sleep -Milliseconds 200
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Wait-For 5 '글 쓰는 창이 포커스를 받음' { [Win]::Foreground() -eq $typing.Id } | Out-Null
     $icon = Wait-For 10 '트레이 아이콘' { $rect = [Win]::TrayIcon($script:process.Id); if ($rect.R -gt $rect.L) { $rect } }
     $x = [int](($icon.L + $icon.R) / 2); $y = [int](($icon.T + $icon.B) / 2)
     $hover = { foreach ($step in -2..2) { [Win]::Move($x + $step, $y); Start-Sleep -Milliseconds 40 } }
@@ -434,7 +442,8 @@ Check '최소화하면 숨고, 트레이 아이콘에 마우스를 올린 동안
     (Capture 'peek').Dispose()
     $peek = [Win]::Rect((Window $widgetTitle))
     if ($peek.B -gt $icon.T -or $peek.R -lt $icon.L) { throw "아이콘 옆이 아님: $($peek.L),$($peek.T)~$($peek.R),$($peek.B)" }
-    if ([Win]::Foreground() -eq $script:process.Id) { throw '포커스를 가져감' }
+    if ([Win]::Foreground() -ne $typing.Id) { throw "글 쓰던 창이 포커스를 잃음: $([Win]::ForegroundName())" }
+    Stop-Process $typing -Force
     # 위젯으로 마우스를 옮겨도 남아 있고, 치우면 숨는다.
     [Win]::Move($peek.L + 100, $peek.B - 30)
     Start-Sleep 2
