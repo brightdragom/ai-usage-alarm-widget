@@ -12,14 +12,12 @@
 
 ## 1. 설치 파일 받기
 
-아직 정식 배포판이 없어 GitHub의 자동 빌드에서 받습니다. 이 저장소를 볼 수 있는 GitHub 계정으로 로그인해야 합니다.
+1. **[다운로드 페이지](https://github.com/brightdragom/ai-usage-widget/releases/latest)**를 엽니다. 이 저장소를 볼 수 있는 GitHub 계정으로 로그인해야 하며, 로그인하지 않으면 404 오류가 나옵니다.
+2. **Windows용 받기**나 **Mac용 받기**를 누르면 바로 받습니다. 받은 파일의 이름은 다음과 같습니다.
+   - Windows: `AI-Usage-Widget-Windows.exe`
+   - macOS: `AI-Usage-Widget-macOS.dmg`
 
-1. [CI 실행 목록](https://github.com/brightdragom/ai-usage-widget/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)에서 맨 위의 성공한 실행을 엽니다.
-2. 아래쪽 **Artifacts**에서 내 컴퓨터에 맞는 것을 받아 압축을 풉니다.
-   - Windows: `ai-usage-widget-Windows` → `AI Usage Widget_버전_x64-setup.exe`
-   - macOS: `ai-usage-widget-macOS` → `AI Usage Widget_버전_aarch64.dmg`
-
-파일은 빌드한 지 14일이 지나면 지워집니다. 그 뒤에는 새 빌드에서 받거나 [직접 빌드](#직접-빌드하기)합니다.
+이 주소에는 항상 최신 버전이 있습니다.
 
 ## 2. 위젯 설치
 
@@ -84,7 +82,7 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 
 ## 업데이트
 
-자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 새 설치 파일을 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다. 설정 화면 오른쪽 위에서 바뀐 버전을 확인할 수 있습니다.
+자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 [다운로드 페이지](https://github.com/brightdragom/ai-usage-widget/releases/latest)에서 새 설치 파일을 받아 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다. 설정 화면 오른쪽 위에서 바뀐 버전을 확인할 수 있습니다.
 
 Windows에서 이전 버전을 제거할지 물으면 **Do not uninstall**(제거하지 않기)을 고릅니다. 처음에는 제거하는 쪽이 골라져 있는데, 그대로 두면 **로그인할 때 자동으로 시작**이 꺼집니다. 제거하는 쪽을 골랐다면 **Delete the application data**는 체크하지 마세요. 설정과 이력까지 지워집니다.
 

@@ -77,3 +77,12 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 - Windows에서는 빌드한 설치 파일을 `scripts/windows-smoke.ps1`로 설치하고 실행해 본다. 스크린샷은 `windows-smoke` 아티팩트에 있다. 사용자 설정과 레지스트리를 바꾸므로 CI에서만 실행된다.
 - `usage-core`와 `usage-bridge` 테스트는 세 OS 모두에서 돌린다. 경로와 프로세스 처리가 OS마다 다르기 때문이다.
 - 서명 키는 저장소 비밀 값으로만 전달한다.
+
+## 새 버전 내보내기
+
+사용자는 GitHub Releases의 최신 페이지에서 설치 파일을 받는다. 공개 범위는 저장소를 따른다. 사용자의 허락을 받고 올린다.
+
+1. `Cargo.toml`의 버전을 올려 푸시하고, CI의 Windows 시험까지 통과한 실행의 번호를 확인한다.
+2. `gh run download 실행번호`로 그 실행의 설치 파일을 받는다. 새로 빌드하지 않는다. 시험한 파일과 같아야 한다.
+3. 이름을 `AI-Usage-Widget-Windows.exe`, `AI-Usage-Widget-macOS.dmg`로 바꾼다. 문서와 사용자가 이 이름으로 찾는다.
+4. `gh release create v버전 파일들 --target 시험한커밋 --notes-file 설명 --latest`로 올린다. 설명은 앞 버전의 틀(받기, 설치하기, 바뀐 점)을 따르고, 받기 표의 링크를 새 버전으로 바꾼다.
