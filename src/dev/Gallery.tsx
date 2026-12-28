@@ -31,6 +31,13 @@ const connecting = [
   return snapshot ? [{ ...snapshot, provider }] : [];
 });
 
+/** 아무것도 연결하지 않은 처음 화면. Codex만 데스크톱 앱에서 찾은 경우다. */
+const firstRun = connecting.flatMap((snapshot) => {
+  const missing = find("valid/not-installed");
+  if (snapshot.provider === "openai-api" || !missing) return [];
+  return [snapshot.provider === "codex" ? snapshot : { ...missing, provider: snapshot.provider }];
+});
+
 /** 브라우저에서 여는 개발용 화면. `?theme=dark`로 테마를, `#settings`로 설정 화면을 고른다. */
 export function Gallery() {
   const theme: Theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
@@ -45,6 +52,9 @@ export function Gallery() {
     <div className={`gallery ${theme}`}>
       {SIZES.map((size) => (
         <Sample key={size} title={size} snapshots={typical} size={size} theme={theme} />
+      ))}
+      {SIZES.map((size) => (
+        <Sample key={size} title={`처음 실행: ${size}`} snapshots={firstRun} size={size} theme={theme} />
       ))}
       {devCases.map(([name, snapshot]) => (
         <Sample key={name} title={name} snapshots={[snapshot]} size="medium" theme={theme} />

@@ -25,16 +25,22 @@
   적용이 끝났는지, CLI의 값도 합산되는지는 문서에 없다. **로그인한 계정으로 확인해야 한다.**
 - Gemini 앱 채팅이 Antigravity 한도에 들어간다는 근거는 찾지 못했다.
 
-**찾는 순서**: 사용자가 지정한 경로 → `PATH` → 공식 설치 폴더 → 데스크톱 앱 안의 CLI
+**찾는 순서**: 사용자가 지정한 경로 → `PATH` → 공식 설치 폴더 → 데스크톱 앱이 사용자 폴더에 둔 CLI → 스토어 앱 폴더의 CLI
 
-데스크톱 앱 안의 위치는 공식 문서에 없고 사용자들의 이슈에서 모았다. 앱이 바뀌면 못 찾을 수 있고, 그때는 설치 버튼이 나온다.
+데스크톱 앱 안의 위치는 공식 문서에 없고 사용자들의 이슈에서 모았다. 앱이 바뀌면 못 찾을 수 있고, 그때는 설치 버튼이 나온다. (2026-12-28 다시 확인)
 
 | 앱 | 위치 | 근거 |
 |---|---|---|
-| Claude (Windows) | `%APPDATA%\Claude\claude-code\<버전>\claude.exe`. 스토어(MSIX) 설치는 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming` 아래 | [#62690](https://github.com/anthropics/claude-code/issues/62690) |
+| Claude (Windows, 3.1623.0부터) | `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude-code\<버전>\<해시>\claude.exe` | [#103860](https://github.com/anthropics/claude-code/issues/103860), [#105310](https://github.com/anthropics/claude-code/issues/105310) |
+| Claude (Windows, 그 전) | `%APPDATA%\Claude\claude-code\<버전>\[<해시>\]claude.exe`. MSIX 설치는 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming` 아래 | [#62690](https://github.com/anthropics/claude-code/issues/62690) |
 | Claude (macOS) | `~/Library/Application Support/Claude/claude-code/<버전>/[<해시>/]claude.app/Contents/MacOS/claude` | [#120934](https://github.com/anthropics/claude-code/issues/120934) |
-| ChatGPT, Codex (Windows) | `%LOCALAPPDATA%\OpenAI\Codex\bin\[<해시>\]codex.exe` | [#31776](https://github.com/openai/codex/issues/31776) |
+| ChatGPT, Codex (Windows) | `%LOCALAPPDATA%\OpenAI\Codex\bin\[<해시>\]codex.exe`. 앱이 복사해 둔 경우에만 있다 | [#31776](https://github.com/openai/codex/issues/31776), [#40700](https://github.com/openai/codex/issues/40700) |
+| ChatGPT (Windows 스토어) | `C:\Program Files\WindowsApps\OpenAI.Codex_<버전>_x64__2p2nqsd0c76g0\app\resources\codex.exe` | [agent-review-bridge #28](https://github.com/tolgaertunc/agent-review-bridge/issues/28), [#71228](https://github.com/openai/codex/issues/71228) |
 | ChatGPT, Codex (macOS) | `/Applications/{ChatGPT,Codex}.app/Contents/Resources/` 아래 `codex`, `codex-cli/bin/codex` | [#34083](https://github.com/openai/codex/issues/34083), [#67681](https://github.com/openai/codex/issues/67681) |
+
+- Claude 앱은 Code 기능을 쓸 때 CLI를 내려받는다([#104672](https://github.com/anthropics/claude-code/issues/104672)). 앱만 설치한 상태에서도 있는지는 확인하지 못했다.
+- `WindowsApps`는 목록을 볼 수 없어 `PackageManager`로 위치를 묻는다. 안의 프로그램을 실행하면 되는 PC와 "Access is denied"가 나는 PC가 있어([#31776](https://github.com/openai/codex/issues/31776)) `--version`이 성공할 때만 쓴다.
+- Antigravity 데스크톱 앱에 `agy`가 들어 있다는 근거는 찾지 못했다. Gemini 앱에도 없다. 항상 설치해야 한다.
 
 Codex는 [앱과 CLI가 같은 `.codex` 폴더를 쓰므로](https://developers.openai.com/codex/app/windows) 앱의 로그인을 이어 쓸 수 있다. Antigravity도 [한 번 로그인하면 앱과 CLI가 함께 쓴다](https://antigravity.google/docs/cli/install).
 Claude 데스크톱 앱의 로그인은 CLI와 이어진다는 문서가 없어 따로 로그인해야 할 수 있다. 셋 다 실제 앱으로는 아직 확인하지 못했다.

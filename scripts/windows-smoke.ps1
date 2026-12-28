@@ -357,7 +357,8 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     (Capture 'connect-before').Dispose()
     [Win]::WatchConsoles()
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 설치하고 로그인" }
+    # 설정을 거치지 않고 위젯에서 바로 연결한다. 진행 상태는 설정에서도 보인다.
+    $tools.Keys | ForEach-Object { Press $widgetTitle "$_ 설치하고 로그인" }
     try { Wait-For 240 '세 도구의 로그인 안내' { (& $count '취소$') -eq 3 -and (Text $settingsTitle) -notmatch '확인하는 중|설치하는 중' } | Out-Null }
     catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     $seconds = [math]::Round($clock.Elapsed.TotalSeconds)
@@ -371,6 +372,25 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|Codex|Antigravity) 로그인$') -eq 3 } | Out-Null
     Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex, agy -ErrorAction SilentlyContinue) } | Out-Null
     "${seconds}초"
+}
+# 방금 설치한 진짜 claude.exe를 데스크톱 앱이 두는 자리로 옮겨 본다.
+Check '데스크톱 앱에 든 프로그램을 찾음' {
+    $installedCli = "$env:USERPROFILE\.local\bin\claude.exe"
+    $away = "$Out\claude-away.exe"
+    $inApp = "$env:LOCALAPPDATA\Claude-Data\claude_smoke\claude-code\9.9.9\0a1b2c\claude.exe"
+    New-Item -ItemType Directory -Force (Split-Path $inApp) | Out-Null
+    try {
+        Move-Item $installedCli $away
+        Press $widgetTitle '지금 새로고침'
+        Wait-For 30 'Claude 설치 단추' { Elements $settingsTitle | Where-Object { $_.Current.Name -eq 'Claude Code 설치하고 로그인' } } | Out-Null
+        Move-Item $away $inApp
+        Press $widgetTitle '지금 새로고침'
+        Wait-For 30 'Claude 로그인 단추' { Elements $settingsTitle | Where-Object { $_.Current.Name -eq 'Claude Code 로그인' } } | Out-Null
+    }
+    finally {
+        Remove-Item $away -ErrorAction SilentlyContinue
+        Remove-Item "$env:LOCALAPPDATA\Claude-Data\claude_smoke" -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 Check '제거' {
     Stop-Process $script:process -Force

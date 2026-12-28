@@ -7,15 +7,27 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::process::{Cleanup, Process};
 
 #[derive(Clone)]
 pub(crate) struct Locator {
     dirs: Vec<PathBuf>,
     bundled: Vec<Bundled>,
+    /// 실행되는 것을 확인한 스토어 앱의 CLI.
+    runnable: Arc<Mutex<Option<PathBuf>>>,
 }
 
 /// 데스크톱 앱에 들어 있는 CLI의 이름, 기준 폴더, 그 아래의 패턴.
 type Bundled = (&'static str, PathBuf, &'static str);
+
+/// 스토어용 ChatGPT 앱. 이름은 Codex지만 ChatGPT 데스크톱 앱이 이 패키지다.
+const CHATGPT_PACKAGE: &str = "OpenAI.Codex_2p2nqsd0c76g0";
+const CHATGPT_CODEX: &str = "app/resources/codex.exe";
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Locator {
     pub fn from_env() -> Self {
@@ -26,6 +38,7 @@ impl Locator {
         Self {
             dirs,
             bundled: bundled(),
+            runnable: Arc::default(),
         }
     }
 
@@ -34,6 +47,7 @@ impl Locator {
         Self {
             dirs: vec![dir.to_owned(), "/bin".into(), "/usr/bin".into()],
             bundled: Vec::new(),
+            runnable: Arc::default(),
         }
     }
 
@@ -45,6 +59,7 @@ impl Locator {
             .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
             .find(|path| is_executable(path))
             .or_else(|| self.find_bundled(name))
+            .or_else(|| self.find_in_store_app(name))
     }
 
     /// 앱이 업데이트되면 폴더 이름이 바뀌므로 찾을 때마다 다시 살피고, 가장 새것을 고른다.
@@ -55,6 +70,43 @@ impl Locator {
             .flat_map(|(_, root, pattern)| expand(root, pattern))
             .filter(|path| is_executable(path))
             .max_by_key(|path| path.metadata().and_then(|file| file.modified()).ok())
+    }
+
+    fn find_in_store_app(&self, name: &str) -> Option<PathBuf> {
+        if name != "codex" {
+            return None;
+        }
+        let program = store_app_dir(CHATGPT_PACKAGE)?.join(CHATGPT_CODEX);
+        self.runs(&program).then_some(program)
+    }
+
+    /// 스토어 앱의 폴더는 PC에 따라 다른 앱의 실행을 막는다. 실패는 기억하지 않아 다음에 다시 확인한다.
+    fn runs(&self, program: &Path) -> bool {
+        let Ok(mut runnable) = self.runnable.lock() else {
+            return false;
+        };
+        if runnable.as_deref() == Some(program) {
+            return true;
+        }
+        let runs = Process::spawn(
+            program,
+            &self.search_path(program),
+            &env::temp_dir(),
+            VERSION_TIMEOUT,
+            Cleanup::Descendants,
+            |command| {
+                command.arg("--version");
+            },
+        )
+        .and_then(|mut process| {
+            process.close_input();
+            process.wait(&AtomicBool::new(false))
+        })
+        .unwrap_or(false);
+        if runs {
+            *runnable = Some(program.to_owned());
+        }
+        runs
     }
 
     /// 자식 프로세스에 줄 `PATH`. npm으로 설치한 CLI는 스크립트라서 `node`도 찾을 수 있어야 한다.
@@ -98,13 +150,7 @@ fn bundled() -> Vec<Bundled> {
     let config = dirs::config_dir().unwrap_or_default();
     let local = dirs::data_local_dir().unwrap_or_default();
     if cfg!(windows) {
-        let store = "Packages/Claude_*/LocalCache/Roaming/Claude/claude-code/*/claude.exe";
-        vec![
-            ("claude", config, "Claude/claude-code/*/claude.exe"),
-            ("claude", local.clone(), store),
-            ("codex", local.clone(), "OpenAI/Codex/bin/codex.exe"),
-            ("codex", local, "OpenAI/Codex/bin/*/codex.exe"),
-        ]
+        windows_bundled(&config, &local)
     } else if cfg!(target_os = "macos") {
         let claude = [
             "Claude/claude-code/*/claude.app/Contents/MacOS/claude",
@@ -121,6 +167,50 @@ fn bundled() -> Vec<Bundled> {
     } else {
         Vec::new()
     }
+}
+
+/// Claude 앱은 2026년 10월에 데이터 폴더를 `Claude-Data`로 옮겼다. 그 전 버전의 위치도 함께 찾는다.
+fn windows_bundled(config: &Path, local: &Path) -> Vec<Bundled> {
+    let claude = [
+        (local, "Claude-Data/claude_*/claude-code/*/*/claude.exe"),
+        (local, "Claude-Data/claude_*/claude-code/*/claude.exe"),
+        (
+            local,
+            "Packages/Claude_*/LocalCache/Roaming/Claude/claude-code/*/*/claude.exe",
+        ),
+        (
+            local,
+            "Packages/Claude_*/LocalCache/Roaming/Claude/claude-code/*/claude.exe",
+        ),
+        (config, "Claude/claude-code/*/*/claude.exe"),
+        (config, "Claude/claude-code/*/claude.exe"),
+    ];
+    let codex = [
+        (local, "OpenAI/Codex/bin/codex.exe"),
+        (local, "OpenAI/Codex/bin/*/codex.exe"),
+    ];
+    let claude = claude.map(|(root, pattern)| ("claude", root.to_owned(), pattern));
+    let codex = codex.map(|(root, pattern)| ("codex", root.to_owned(), pattern));
+    claude.into_iter().chain(codex).collect()
+}
+
+/// 스토어 앱이 설치된 폴더. 상위 폴더는 관리자도 목록을 볼 수 없어 Windows에 묻는다.
+#[cfg(windows)]
+fn store_app_dir(family: &str) -> Option<PathBuf> {
+    use windows::Management::Deployment::PackageManager;
+    use windows::core::HSTRING;
+    // 빈 문자열은 지금 사용자를 뜻한다. 다른 사용자의 앱은 관리자만 볼 수 있다.
+    let packages = PackageManager::new()
+        .ok()?
+        .FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from(family))
+        .ok()?;
+    let path = packages.into_iter().next()?.InstalledPath().ok()?;
+    Some(PathBuf::from(path.to_os_string()))
+}
+
+#[cfg(not(windows))]
+fn store_app_dir(_family: &str) -> Option<PathBuf> {
+    None
 }
 
 /// 패턴의 각 단계는 이름 그대로이거나, `*`로 끝나는 이름의 앞부분이다.
@@ -217,6 +307,7 @@ mod tests {
         let locator = Locator {
             dirs: dirs.into(),
             bundled: Vec::new(),
+            runnable: Arc::default(),
         };
         assert_eq!(locator.find("claude"), Some(expected));
     }
@@ -242,6 +333,7 @@ mod tests {
         let locator = Locator {
             dirs: vec![bin.clone()],
             bundled: vec![("claude", root.path().into(), pattern)],
+            runnable: Arc::default(),
         };
         let [old, new, _] = paths;
         assert_eq!(locator.find("claude"), Some(new.clone()));
@@ -251,6 +343,75 @@ mod tests {
         let installed = bin.join(&file_names("claude")[0]);
         install(&installed);
         assert_eq!(locator.find("claude"), Some(installed));
+    }
+
+    /// 경로는 사용자들이 이슈에 남긴 실제 위치다. 근거는 `docs/providers.md`에 있다.
+    #[test]
+    fn finds_the_cli_inside_windows_desktop_apps() {
+        for (name, path) in [
+            (
+                "claude",
+                "Local/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.308/0a1b2c/claude.exe",
+            ),
+            (
+                "claude",
+                "Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude-code/2.1.295/0a1b2c/claude.exe",
+            ),
+            ("claude", "Roaming/Claude/claude-code/2.1.142/claude.exe"),
+            ("codex", "Local/OpenAI/Codex/bin/d0097be4feba73d0/codex.exe"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let program = root.path().join(path);
+            install(&program);
+            let locator = Locator {
+                dirs: Vec::new(),
+                bundled: windows_bundled(&root.path().join("Roaming"), &root.path().join("Local")),
+                runnable: Arc::default(),
+            };
+            assert_eq!(locator.find(name), Some(program), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn store_app_cli_is_used_only_if_it_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locator = Locator::only(dir.path());
+        let program = dir.path().join("codex");
+        assert!(!locator.runs(&program));
+        let write = |script: &str, mode| {
+            // 쓰는 중인 파일은 실행할 수 없으므로 셸이 만들게 한다.
+            let script = format!("printf '#!/bin/sh\\n{script}\\n' > \"$0\"");
+            let mut shell = std::process::Command::new("/bin/sh");
+            assert!(
+                shell
+                    .args(["-c", &script])
+                    .arg(&program)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            fs::set_permissions(&program, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        write("exit 0", 0o644);
+        assert!(!locator.runs(&program));
+        write("exit 1", 0o755);
+        assert!(!locator.runs(&program));
+        write("exit 0", 0o755);
+        assert!(locator.runs(&program));
+        // 확인한 뒤에는 다시 실행하지 않는다.
+        write("exit 1", 0o755);
+        assert!(locator.runs(&program));
+    }
+
+    /// Windows에 항상 들어 있는 앱으로, 위치를 물어보는 방법이 통하는지 본다.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tells_where_a_store_app_is() {
+        let dir = store_app_dir("Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy").unwrap();
+        assert!(dir.join("AppxManifest.xml").is_file(), "{dir:?}");
+        assert_eq!(store_app_dir("No.Such.App_cw5n1h2txyewy"), None);
     }
 
     #[test]

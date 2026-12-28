@@ -1,6 +1,7 @@
 import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
+import { Connect } from "../usage/Connect";
 import { useSource } from "../usage/context";
-import { type Connection, type ConnectStep, type Reason, type Settings, SIZES, THEMES } from "../usage/contract";
+import { type Connection, type Reason, type Settings, SIZES, THEMES } from "../usage/contract";
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
 import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 
@@ -82,47 +83,6 @@ const TOOL_HELP: Record<string, string> = {
 /** 설치할 프로그램을 누가 만들었는지 누르기 전에 알린다. */
 const TOOL_MAKER: Record<string, string> = { "claude-code": "Anthropic", codex: "OpenAI", antigravity: "Google" };
 
-const STEP_TEXT: Record<ConnectStep, string> = {
-  checking: "확인하는 중입니다",
-  installing: "설치하는 중입니다. 몇 분 걸릴 수 있습니다",
-  signing_in: "열린 브라우저에서 로그인을 마쳐 주세요",
-};
-
-/** 터미널을 열지 않고 설치와 로그인을 끝낸다. 진행 상태는 앱이 갖고 있어 설정 창을 닫았다 열어도 이어진다. */
-function Connect({ id, state, step }: { id: string; state: ProviderState; step: ConnectStep | undefined }) {
-  const source = useSource();
-  const [error, setError] = useState<string>();
-  const name = providerName(id);
-  const install = state.reason === "not_installed";
-  const label = install ? "설치하고 로그인" : "로그인";
-  const run = (action: Promise<void>) => {
-    setError(undefined);
-    action.catch((reason: unknown) => setError(String(reason)));
-  };
-  return (
-    <>
-      <output className="state">
-        {step ? STEP_TEXT[step] : state.text}
-      </output>
-      {!step && install && (
-        <span className="state">{TOOL_MAKER[id]}의 공식 프로그램을 내려받아 이 컴퓨터에 설치한 뒤 브라우저에서 로그인합니다.</span>
-      )}
-      {step ? (
-        <button type="button" aria-label={`${name} 취소`} onClick={() => run(source.cancelConnectTool(id))}>
-          취소
-        </button>
-      ) : (
-        (install || state.reason === "not_signed_in") && (
-          <button type="button" aria-label={`${name} ${label}`} onClick={() => run(source.connectTool(id))}>
-            {label}
-          </button>
-        )
-      )}
-      {error !== undefined && <p role="alert">{error}</p>}
-    </>
-  );
-}
-
 function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<Settings>) => void }) {
   const state = useProviderState(settings);
   const connecting = useLive(loadConnecting);
@@ -143,7 +103,13 @@ function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<S
             onChange={(on) => set({ hiddenProviders: toggle(settings.hiddenProviders, id, !on) })}
           />
           <span className="state">{TOOL_HELP[id]}</span>
-          <Connect id={id} state={state(id)} step={steps[id]} />
+          <Connect id={id} {...state(id)} step={steps[id]}>
+            {state(id).reason === "not_installed" && (
+              <span className="state">
+                {TOOL_MAKER[id]}의 공식 프로그램을 내려받아 이 컴퓨터에 설치한 뒤 브라우저에서 로그인합니다. 데스크톱 앱이 있어도 사용량을 읽으려면 필요합니다.
+              </span>
+            )}
+          </Connect>
           <details open={settings.programs[id] !== undefined}>
             <summary>실행 파일 직접 지정</summary>
             <input

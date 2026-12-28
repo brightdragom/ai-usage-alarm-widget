@@ -19,6 +19,8 @@ ureq = { version = "3", default-features = false, features = ["native-tls-no-def
 jiff = { version = "1", default-features = false, features = ["std"] }
 process-wrap = { version = "11", default-features = false, features = ["std", "creation-flags", "job-object", "process-group", "kill-on-drop"] }
 tempfile = "3"
+# process-wrap과 같은 버전을 써서 두 벌을 빌드하지 않는다.
+windows = { version = "0.101", features = ["ApplicationModel", "Foundation_Collections", "Management_Deployment"] }
 usage-core = { path = "crates/usage-core" }
 
 [workspace.lints.rust]

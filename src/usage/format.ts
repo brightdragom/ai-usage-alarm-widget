@@ -12,6 +12,13 @@ const API_NAMES: Record<string, string> = {
   "claude-api": "Claude API",
 };
 
+/** 도구 이름이 낯선 사람도 어느 계정으로 로그인할지 알게 한다. */
+export const TOOL_ACCOUNT: Record<string, string> = {
+  "claude-code": "Claude 계정",
+  codex: "ChatGPT 계정",
+  antigravity: "Google 계정",
+};
+
 export const TOOL_IDS = Object.keys(TOOL_NAMES);
 export const API_IDS = Object.keys(API_NAMES);
 
@@ -41,8 +48,7 @@ export const reasonText = (provider: string, reason: Reason) =>
 
 /** 사용자가 직접 할 수 있는 다음 행동. 할 일이 없으면 null. */
 export function nextStep(provider: string, reason: Reason): string | null {
-  if (provider in API_NAMES) return reason === "not_signed_in" ? "설정에서 Admin 키를 다시 등록하세요" : null;
-  return reason === "not_signed_in" ? "설정에서 로그인하세요" : null;
+  return provider in API_NAMES && reason === "not_signed_in" ? "설정에서 Admin 키를 다시 등록하세요" : null;
 }
 
 export function windowLabel({ id, group, windowMinutes }: UsageWindow): string {

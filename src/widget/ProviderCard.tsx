@@ -1,7 +1,8 @@
 import { useCallback, useState } from "react";
 import { useClock } from "../usage/clock";
-import type { Size, UsageSnapshot, UsageWindow } from "../usage/contract";
-import { ageText, creditsText, nextStep, providerName, reasonText } from "../usage/format";
+import { Connect, needsConnecting } from "../usage/Connect";
+import type { ConnectStep, Size, UsageSnapshot, UsageWindow } from "../usage/contract";
+import { ageText, creditsText, nextStep, providerName, reasonText, TOOL_ACCOUNT } from "../usage/format";
 import { useLive } from "../usage/live";
 import { activeWindows, tightest } from "../usage/severity";
 import type { Source } from "../usage/source";
@@ -9,20 +10,29 @@ import { TrendChart } from "./TrendChart";
 import { trendSpan } from "./trend";
 import { Countdown, UsageRow } from "./UsageRow";
 
-export function ProviderCard({ snapshot, size }: { snapshot: UsageSnapshot; size: Size }) {
+interface ProviderCardProps {
+  snapshot: UsageSnapshot;
+  size: Size;
+  connecting: ConnectStep | undefined;
+  onConnect: () => void;
+}
+
+export function ProviderCard({ snapshot, size, connecting, onConnect }: ProviderCardProps) {
   const { provider, plan, status, reason, observedAt } = snapshot;
   const windows = activeWindows(snapshot);
   const name = providerName(provider);
   const step = reason === null ? null : nextStep(provider, reason);
   const spending = creditsText(snapshot);
   const tight = tightest(windows);
+  const account = TOOL_ACCOUNT[provider];
+  const connect = account !== undefined && (connecting !== undefined || needsConnecting(reason));
 
   return (
     <section className={`card ${status}`} aria-label={name}>
       <header>
         <span className={`identity ${provider}`} aria-hidden="true" />
         <h2>{name}</h2>
-        {size !== "small" && plan !== null && <span className="plan">{plan}</span>}
+        {connect ? <span className="plan">{account}</span> : size !== "small" && plan !== null && <span className="plan">{plan}</span>}
         <span className="aside">
           {/* 작은 크기에서는 최신 값의 측정 시각 대신 리셋까지 남은 시간을 보여준다. 오래된 값은 어느 크기에서든 알린다. */}
           {size === "small" && status === "ok"
@@ -30,7 +40,12 @@ export function ProviderCard({ snapshot, size }: { snapshot: UsageSnapshot; size
             : observedAt !== null && <Age observedAt={observedAt} />}
         </span>
       </header>
-      {reason !== null && (
+      {connect && (
+        <div className="connect">
+          <Connect id={provider} text={reason === null ? "" : reasonText(provider, reason)} reason={reason} step={connecting} onStart={onConnect} />
+        </div>
+      )}
+      {!connect && reason !== null && (
         <p className="reason">
           {reasonText(provider, reason)}
           {step !== null && <span className="step">{step}</span>}

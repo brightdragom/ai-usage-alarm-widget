@@ -34,7 +34,7 @@ function show(snapshots: UsageSnapshot[], settings: Partial<Settings> = {}, over
 }
 
 test.each(devCases)("%s: 세 크기로 그린다", async (_name, snapshot) => {
-  const expected = snapshot.reason === "not_installed" ? /아직 연결한 도구가 없습니다/ : /^(Claude Code|Codex|Antigravity|OpenAI API|Claude API)$/;
+  const expected = /^(Claude Code|Codex|Antigravity|OpenAI API|Claude API)$/;
   for (const size of ["small", "medium", "large"] as const) {
     show([snapshot], { size });
     // oxlint-disable-next-line no-await-in-loop -- 화면을 하나씩 확인한다
@@ -51,7 +51,8 @@ test("설치하지 않은 도구는 다른 도구가 있으면 숨긴다", async
 test("로그아웃 상태에서는 값 대신 할 일을 보여준다", async () => {
   show([snapshotOf("codex/not-signed-in")]);
   expect(await screen.findByText("로그인이 필요합니다")).toBeTruthy();
-  expect(screen.getByText("설정에서 로그인하세요")).toBeTruthy();
+  expect(screen.getByText("ChatGPT 계정")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Codex 로그인" })).toBeTruthy();
 });
 
 test("작은 크기는 가장 빠듯한 한도만, 오래된 값이면 측정 시각도 보여준다", async () => {
@@ -121,11 +122,49 @@ test("설정을 바꾸면 전체 설정을 저장한다", async () => {
   expect(updateSettings.mock.lastCall?.[0].programs).toEqual({ codex: "/opt/codex" });
 });
 
-test("연결한 도구가 없으면 설정을 여는 버튼을 보여준다", async () => {
-  const openSettings = vi.fn<Source["openSettings"]>().mockResolvedValue();
-  show([snapshotOf("valid/not-installed")], {}, { openSettings });
-  fireEvent.click(await screen.findByRole("button", { name: "도구 연결하기" }));
-  expect(openSettings).toHaveBeenCalledOnce();
+test("연결한 도구가 없으면 설정을 열지 않고 위젯에서 바로 연결한다", async () => {
+  const connectTool = vi.fn<Source["connectTool"]>().mockRejectedValueOnce("설치하지 못했습니다").mockResolvedValue();
+  const missing = ["claude-code", "antigravity"].map((provider) => ({ ...snapshotOf("valid/not-installed"), provider }));
+  show([...missing, snapshotOf("codex/not-signed-in")], {}, { connectTool });
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
+  fireEvent.click(screen.getByRole("button", { name: "Codex 로그인" }));
+  expect(connectTool.mock.calls).toEqual([["claude-code"], ["codex"]]);
+  expect(screen.getByRole("button", { name: "Antigravity 설치하고 로그인" })).toBeTruthy();
+});
+
+test("다른 도구가 먼저 연결돼도, 연결하는 중이거나 실패한 도구는 위젯에 남는다", async () => {
+  const listeners = new Set<() => void>();
+  let steps: Record<string, ConnectStep> = {};
+  const failure: { reject?: (reason: string) => void } = {};
+  const missing = { ...snapshotOf("valid/not-installed"), provider: "codex" };
+  let snapshots = [{ ...missing, provider: "claude-code" }, missing];
+  const cancelConnectTool = vi.fn<Source["cancelConnectTool"]>().mockResolvedValue();
+  show([], {}, {
+    snapshots: async () => snapshots,
+    connecting: async () => steps,
+    connectTool: () => new Promise((_resolve, reject) => { failure.reject = reject; }),
+    cancelConnectTool,
+    onUsageChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Codex 설치하고 로그인" }));
+  steps = { codex: "installing" };
+  snapshots = [snapshotOf("claude-code/both-windows"), missing];
+  act(() => listeners.forEach((listener) => listener()));
+  expect(await screen.findByText("사용 41%")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Codex 취소" }));
+  expect(cancelConnectTool).toHaveBeenCalledWith("codex");
+
+  steps = {};
+  act(() => {
+    failure.reject?.("설치하지 못했습니다");
+    listeners.forEach((listener) => listener());
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
+  expect(await screen.findByRole("button", { name: "Codex 설치하고 로그인" })).toBeTruthy();
 });
 
 test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주고 취소할 수 있다", async () => {

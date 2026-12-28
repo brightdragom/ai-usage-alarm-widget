@@ -1,7 +1,8 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { needsConnecting } from "../usage/Connect";
 import { useSource } from "../usage/context";
 import type { Settings, UsageSnapshot } from "../usage/contract";
-import { type Live, loadSnapshots, useLive } from "../usage/live";
+import { type Live, loadConnecting, loadSnapshots, useLive } from "../usage/live";
 import { ProviderCard } from "./ProviderCard";
 
 export function Widget({ settings }: { settings: Settings }) {
@@ -37,6 +38,10 @@ export function Widget({ settings }: { settings: Settings }) {
 }
 
 function Content({ state, size }: { state: Live<UsageSnapshot[]>; size: Settings["size"] }) {
+  const connecting = useLive(loadConnecting);
+  const steps = connecting.kind === "ready" ? connecting.value : {};
+  // 여기서 연결을 시도한 도구는 실패해도 이유와 버튼이 사라지지 않게 남겨 둔다.
+  const [tried, setTried] = useState<string[]>([]);
   if (state.kind === "loading") return <p className="message">불러오는 중</p>;
   if (state.kind === "failed") {
     return (
@@ -47,21 +52,22 @@ function Content({ state, size }: { state: Live<UsageSnapshot[]>; size: Settings
   }
   if (state.value.length === 0) return <p className="message">도구를 조회하는 중입니다</p>;
 
-  // 쓰지 않는 도구가 자리를 차지하지 않게 한다. 설치 여부는 설정 화면에서 보인다.
-  const installed = state.value.filter(({ reason }) => reason !== "not_installed");
-  if (installed.length === 0) return <Welcome />;
-  return installed.map((snapshot) => <ProviderCard key={snapshot.provider} snapshot={snapshot} size={size} />);
-}
-
-function Welcome() {
-  const source = useSource();
+  // 하나라도 연결했으면 쓰지 않는 도구가 자리를 차지하지 않게 한다. 나머지는 설정에서 연결한다.
+  const started = state.value.some(({ reason }) => !needsConnecting(reason));
+  const shown = state.value.filter(({ provider, reason }) => !started || reason !== "not_installed" || steps[provider] || tried.includes(provider));
   return (
-    <div className="message">
-      <p>아직 연결한 도구가 없습니다.</p>
-      <button type="button" className="text-button" onClick={() => void source.openSettings()}>
-        도구 연결하기
-      </button>
-    </div>
+    <>
+      {!started && <p className="message">연결하면 사용량이 나타납니다. 설치할 때는 도구를 만든 회사의 공식 프로그램을 내려받습니다.</p>}
+      {shown.map((snapshot) => (
+        <ProviderCard
+          key={snapshot.provider}
+          snapshot={snapshot}
+          size={size}
+          connecting={steps[snapshot.provider]}
+          onConnect={() => setTried((before) => [...before, snapshot.provider])}
+        />
+      ))}
+    </>
   );
 }
 
