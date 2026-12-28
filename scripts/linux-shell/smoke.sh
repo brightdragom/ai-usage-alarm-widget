@@ -8,7 +8,8 @@ work=$(mktemp -d)
 export LC_ALL=C.UTF-8 AI_USAGE_WIDGET_DATA_DIR=$work/data WEBKIT_DISABLE_DMABUF_RENDERER=1 HOME=$work/home
 mkdir -p "$out" "$work/bin" "$AI_USAGE_WIDGET_DATA_DIR" "$HOME"
 pid=
-trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
+monitor=
+trap 'kill $pid $monitor 2>/dev/null || true; rm -rf "$work"' EXIT
 
 fail() { echo "실패: $1" >&2; import -window root "$out/failed.png" || true; exit 1; }
 # 조건이 참이 될 때까지 최대 $1초 기다린다.
@@ -41,6 +42,8 @@ cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
 {"theme":"light","apiBudgets":{"openai-api":100},"programs":{"claude-code":"$work/bin/claude","codex":"$work/bin/codex"}}
 JSON
 
+# 앱이 운영체제에 실제로 보낸 알림을 엿듣는다.
+dbus-monitor --session "interface='org.freedesktop.Notifications'" > "$work/notifications" 2>&1 & monitor=$!
 "$app" & pid=$!
 wait_for 20 window "AI Usage Widget" || fail "위젯 창이 뜨지 않음"
 wait_for 20 grep -q '"threshold":80' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "84%인데 80% 알림이 기록되지 않음"
@@ -74,7 +77,7 @@ sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
 
 # Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
-xdotool mousemove 46 656 click 1
+xdotool mousemove 46 686 click 1
 sleep 1.5
 import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
 wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
@@ -109,9 +112,16 @@ scroll_down
 xdotool mousemove 50 $((HEIGHT - 35)) click 1
 wait_for 5 grep -q usage-bridge "$claude_settings" || fail "연결 버튼을 눌러도 statusline이 연결되지 않음"
 status_line=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).statusLine.command' "$claude_settings")
-input="{\"rate_limits\":{\"five_hour\":{\"used_percentage\":96,\"resets_at\":$(date -d "$soon" +%s)}}}"
-[ "$(echo "$input" | sh -c "$status_line")" = mine ] || fail "연결한 뒤 원래 statusline이 나오지 않음"
+usage() { echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":$1,\"resets_at\":$(($(date -d "$soon" +%s) + $2))}}}" | sh -c "$status_line"; }
+[ "$(usage 96 0)" = mine ] || fail "연결한 뒤 원래 statusline이 나오지 않음"
 wait_for 3 grep -q '"threshold":95' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "statusline으로 보낸 96%가 앱에 반영되지 않음"
+# 한도를 다 쓴 뒤 다음 기간이 시작되면 알린다.
+usage 100 0 >/dev/null
+wait_for 3 grep -q '"exhausted":{"claude-code' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다 쓴 한도가 기록되지 않음"
+usage 2 18000 >/dev/null
+wait_for 3 grep -q '"exhausted":{}' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다시 채워진 한도가 기록에서 지워지지 않음"
+wait_for 3 grep -q '한도가 다시 채워졌습니다' "$work/notifications" || { cat "$work/notifications"; fail "회복 알림이 운영체제에 가지 않음"; }
+grep -o 'string "Claude Code [^"]*"' "$work/notifications" | sort -u
 xdotool mousemove 50 $((HEIGHT - 35)) click 1
 wait_for 5 grep -q '"command": *"echo mine"' "$claude_settings" || fail "연결을 해제해도 원래 statusline으로 돌아오지 않음"
 import -window root "$out/connected.png"

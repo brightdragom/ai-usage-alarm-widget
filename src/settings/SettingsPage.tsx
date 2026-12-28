@@ -18,7 +18,10 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
 
   return (
     <main className="settings" data-theme={settings.theme}>
-      <h1>설정</h1>
+      <header>
+        <h1>설정</h1>
+        <Version />
+      </header>
 
       <fieldset>
         <legend>화면</legend>
@@ -51,6 +54,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
             ))}
           </span>
         </div>
+        <Check label="다 쓴 한도가 다시 채워지면 알림" checked={settings.refillAlerts} onChange={(refillAlerts) => set({ refillAlerts })} />
       </fieldset>
 
       <Tools settings={settings} set={set} />
@@ -282,6 +286,16 @@ function StatuslineConnection() {
       </fieldset>
     </details>
   );
+}
+
+/** 새 설치 파일이 적용됐는지 사용자가 확인하는 곳. */
+function Version() {
+  const source = useSource();
+  const [version, setVersion] = useState<string>();
+  useEffect(() => {
+    source.version().then(setVersion, () => undefined);
+  }, [source]);
+  return version === undefined ? null : <span>{`버전 ${version}`}</span>;
 }
 
 function Autostart() {

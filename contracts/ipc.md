@@ -22,6 +22,7 @@
 | `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |
 | `set_connected` | `connected` | 바뀐 뒤의 연결 상태 |
 | `open_settings` | 없음 | 없음. 이미 열려 있으면 앞으로 가져온다 |
+| `get_version` | 없음 | 앱의 버전. `"0.2.0"` 같은 문자열 |
 | `fit_widget` | `width`, `height` | 없음. 위젯 창의 크기를 내용에 맞춘다. 화면 밖으로 나가지 않게 자리도 옮긴다 |
 
 ## 이벤트

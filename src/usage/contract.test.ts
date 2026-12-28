@@ -60,6 +60,7 @@ const settingsKeys: Record<keyof Settings, true> = {
   visible: true,
   pollIntervalSecs: true,
   alertPercents: true,
+  refillAlerts: true,
   hiddenProviders: true,
   collapsedTrends: true,
   programs: true,

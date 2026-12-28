@@ -190,6 +190,11 @@ pub fn open_settings(app: AppHandle) -> Result<()> {
     window::open_settings(&app).map_err(text)
 }
 
+#[tauri::command]
+pub fn get_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 #[tauri::command(async)]
 pub fn fit_widget(app: AppHandle, width: f64, height: f64) -> Result<()> {
     window::fit(&app, width, height).map_err(text)

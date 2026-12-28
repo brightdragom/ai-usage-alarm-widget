@@ -16,8 +16,8 @@
 
 1. [CI 실행 목록](https://github.com/brightdragom/ai-usage-widget/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)에서 맨 위의 성공한 실행을 엽니다.
 2. 아래쪽 **Artifacts**에서 내 컴퓨터에 맞는 것을 받아 압축을 풉니다.
-   - Windows: `ai-usage-widget-Windows` → `AI Usage Widget_0.1.0_x64-setup.exe`
-   - macOS: `ai-usage-widget-macOS` → `AI Usage Widget_0.1.0_aarch64.dmg`
+   - Windows: `ai-usage-widget-Windows` → `AI Usage Widget_버전_x64-setup.exe`
+   - macOS: `ai-usage-widget-macOS` → `AI Usage Widget_버전_aarch64.dmg`
 
 파일은 빌드한 지 14일이 지나면 지워집니다. 그 뒤에는 새 빌드에서 받거나 [직접 빌드](#직접-빌드하기)합니다.
 
@@ -84,7 +84,7 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 
 ## 업데이트
 
-자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 새 설치 파일을 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다.
+자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 새 설치 파일을 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다. 설정 화면 오른쪽 위에서 바뀐 버전을 확인할 수 있습니다.
 
 ## 제거
 

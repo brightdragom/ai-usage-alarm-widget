@@ -24,7 +24,7 @@ mod snapshot;
 mod statusline;
 mod tracker;
 
-pub use alerts::Alert;
+pub use alerts::{Alert, AlertKind};
 pub use collect::{Config, collect, collect_all, data_dir, unix_now};
 pub use connect::{ConnectError, ConnectStep};
 pub use connection::{Connection, ConnectionError, StatuslineConnector};

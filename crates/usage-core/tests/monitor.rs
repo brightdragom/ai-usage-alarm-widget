@@ -10,8 +10,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use usage_core::{
-    Config, Event, Monitor, Provider, Settings, Status, parse_statusline, record_statusline,
-    unix_now,
+    AlertKind, Config, Event, Monitor, Provider, Settings, Status, parse_statusline,
+    record_statusline, unix_now,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -77,7 +77,7 @@ fn polls_pushes_alerts_and_stops() {
     monitor.refresh();
     assert!(matches!(events.recv_timeout(WAIT).unwrap(), Event::Changed));
     match events.recv_timeout(WAIT).unwrap() {
-        Event::Alert(alert) => assert_eq!(alert.threshold, 80),
+        Event::Alert(alert) => assert_eq!(alert.kind, AlertKind::Over(80)),
         event @ Event::Changed => panic!("{event:?}"),
     }
     let history = monitor.history("claude-code", 3600).unwrap();

@@ -265,6 +265,14 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" })).toBeTruthy();
 });
 
+test("설정에서 버전을 확인하고 한도 회복 알림을 끈다", async () => {
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([], {}, { updateSettings, version: async () => "1.2.3" }, "settings");
+  expect(await screen.findByText("버전 1.2.3")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("다 쓴 한도가 다시 채워지면 알림"));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, refillAlerts: false });
+});
+
 const advanced = async () => (await screen.findByText("고급")).closest("details") as HTMLDetailsElement;
 
 test("statusline 연결은 고급에 접어 두고, 이미 연결했으면 펼친다", async () => {

@@ -458,7 +458,15 @@ button.window[aria-pressed="true"] {
   color: var(--text);
 }
 
+.settings header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--muted);
+}
+
 .settings h1 {
+  color: var(--text);
   font-size: 18px;
 }
 

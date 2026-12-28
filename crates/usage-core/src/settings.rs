@@ -23,6 +23,8 @@ pub struct Settings {
     pub poll_interval_secs: i64,
     /// 이 사용률(%)을 넘으면 알린다. 비어 있으면 알리지 않는다.
     pub alert_percents: Vec<u32>,
+    /// 다 쓴 한도가 다시 채워지면 알린다.
+    pub refill_alerts: bool,
     pub hidden_providers: Vec<String>,
     /// 위젯에서 그래프를 접어 둔 도구.
     pub collapsed_trends: Vec<String>,
@@ -67,6 +69,7 @@ impl Default for Settings {
             visible: true,
             poll_interval_secs: DEFAULT_INTERVAL_SECS,
             alert_percents: vec![80, 95],
+            refill_alerts: true,
             hidden_providers: Vec::new(),
             collapsed_trends: Vec::new(),
             programs: BTreeMap::new(),

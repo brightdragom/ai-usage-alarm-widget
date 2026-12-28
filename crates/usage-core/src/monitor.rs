@@ -36,6 +36,7 @@ struct State {
     tracker: Tracker,
     alerts: Alerts,
     alert_percents: Vec<u32>,
+    refill_alerts: bool,
     connecting: BTreeMap<&'static str, Connecting>,
 }
 
@@ -68,6 +69,7 @@ impl Monitor {
                 tracker: Tracker::new(config.data_dir.clone(), history, settings),
                 alerts: Alerts::load(&config.data_dir),
                 alert_percents: settings.alert_percents.clone(),
+                refill_alerts: settings.refill_alerts,
                 connecting: BTreeMap::new(),
                 config,
             }),
@@ -100,6 +102,7 @@ impl Monitor {
         let changed = state.config.apply(settings);
         state.tracker.apply(settings, unix_now());
         state.alert_percents.clone_from(&settings.alert_percents);
+        state.refill_alerts = settings.refill_alerts;
         for provider in changed {
             state.tracker.restart(provider);
         }
@@ -215,9 +218,10 @@ impl Shared {
             tracker,
             alerts,
             alert_percents,
+            refill_alerts,
             ..
         } = &mut *state;
-        let alerts = alerts.check(tracker.shown(), alert_percents);
+        let alerts = alerts.check(tracker.shown(), alert_percents, *refill_alerts);
         // 알림을 받은 쪽이 바로 상태를 읽을 수 있도록 잠금을 먼저 푼다.
         drop(state);
         (self.on_event)(Event::Changed);

@@ -6,6 +6,7 @@
   "visible": true,
   "pollIntervalSecs": 300,
   "alertPercents": [80, 95],
+  "refillAlerts": true,
   "hiddenProviders": ["antigravity"],
   "collapsedTrends": ["codex"],
   "programs": { "codex": "/opt/codex/bin/codex" },

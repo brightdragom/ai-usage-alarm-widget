@@ -94,6 +94,8 @@ export interface Settings {
   visible: boolean;
   pollIntervalSecs: number;
   alertPercents: number[];
+  /** 다 쓴 한도가 다시 채워지면 알린다. */
+  refillAlerts: boolean;
   hiddenProviders: string[];
   /** 위젯에서 그래프를 접어 둔 도구. */
   collapsedTrends: string[];

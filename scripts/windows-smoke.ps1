@@ -275,6 +275,8 @@ Check '설정 창' {
     Press $widgetTitle '설정'
     Wait-Text $settingsTitle '고급'
     if ((Text $settingsTitle) -match 'Claude Code에 연결') { throw '고급 항목이 접혀 있지 않음' }
+    $version = (Get-Item $app).VersionInfo.ProductVersion
+    Wait-Text $settingsTitle "버전 $([regex]::Escape($version))"
     Start-Sleep 1
     Test-Transparency 'settings'
 }
@@ -330,11 +332,30 @@ Check 'Claude Code statusline 연결과 해제' {
         Wait-Text $widgetTitle "사용 $percent%" 5
         Start-Sleep 1
     }
+    # 한도를 다 쓴 뒤 다음 기간이 시작된 것처럼 보낸다. 알림은 아래에서 확인한다.
+    foreach ($case in @(100, 0), @(3, 5)) {
+        $percent, $hours = $case
+        '{"rate_limits":{"five_hour":{"used_percentage":' + $percent + ',"resets_at":' + $soon.AddHours($hours).ToUnixTimeSeconds() + '}}}' | powershell -NoProfile -Command $command | Out-Null
+        Wait-Text $widgetTitle "사용 $percent%" 5
+        Start-Sleep 1
+    }
     if ($command -match ' .*usage-bridge') { throw "경로에 공백이 있음: $command" }
     Press $settingsTitle '연결 해제'
     Wait-For 5 '원래 명령으로 복원' { (Get-Content $claudeSettings -Raw | ConvertFrom-Json).statusLine.command -eq 'echo mine' } | Out-Null
     Wait-For 5 'usage-bridge 사본 삭제' { -not (Test-Path "$data\usage-bridge.exe") } | Out-Null
     $command
+}
+Check '사용률과 한도 회복 알림이 Windows 알림 센터에 도착' {
+    # 알림 목록은 Windows PowerShell에서만 바로 읽을 수 있다.
+    $read = {
+        powershell -NoProfile -Command @'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.ai-usage-widget.desktop') | ForEach-Object { $_.Content.InnerText }
+'@ 2>&1 | Out-String
+    }
+    try { Wait-For 10 '알림 두 가지' { $toasts = & $read; $toasts -match 'Claude Code 사용률' -and $toasts -match 'Claude Code 한도가 다시 채워졌습니다' } | Out-Null }
+    catch { throw "$($_.Exception.Message): $((& $read) -replace '\s+', ' ')" }
 }
 Check '닫으면 숨고, 다시 실행하면 나타남' {
     [Win]::PostMessage((Window $widgetTitle), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null

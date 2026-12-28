@@ -38,6 +38,7 @@ fn main() -> tauri::Result<()> {
             commands::get_connection,
             commands::set_connected,
             commands::open_settings,
+            commands::get_version,
             commands::fit_widget,
         ])
         .setup(app::setup)
