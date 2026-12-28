@@ -346,16 +346,19 @@ Check '메모리와 유휴 CPU' {
 # 가짜 CLI를 치우고 실제 설치 프로그램을 내려받아 설치한다. 로그인은 브라우저를 여는 데까지만 하고 취소한다.
 Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     $folders.GetEnumerator() | ForEach-Object { Remove-Item "$($_.Value)\$($_.Key).cmd" }
+    # 앞에서 statusline으로 보낸 값이 남아 있으면 CLI가 없어도 그 값을 보여준다.
+    Remove-Item "$data\statusline\*.json" -ErrorAction SilentlyContinue
     if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
     Press $widgetTitle '지금 새로고침'
-    $count = { param($pattern) [regex]::Matches((Text $settingsTitle), $pattern).Count }
+    $count = { param($name) @(Elements $settingsTitle | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }).Count }
     $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; Codex = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; Antigravity = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
-    Wait-For 30 '설치 단추 세 개' { (& $count '공식 프로그램을 내려받아') -ge 3 } | Out-Null
+    try { Wait-For 30 '설치 단추 세 개' { (& $count '설치하고 로그인$') -eq 3 } | Out-Null }
+    catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     (Capture 'connect-before').Dispose()
     [Win]::WatchConsoles()
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 설치하고 로그인" }
-    try { Wait-For 240 '세 도구의 로그인 안내' { (& $count '브라우저에서 로그인을 마쳐') -ge 3 } | Out-Null }
+    try { Wait-For 240 '세 도구의 로그인 안내' { (& $count '취소$') -eq 3 -and (Text $settingsTitle) -notmatch '확인하는 중|설치하는 중' } | Out-Null }
     catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     $seconds = [math]::Round($clock.Elapsed.TotalSeconds)
     $missing = $tools.Values | Where-Object { -not (Test-Path $_) }
@@ -365,7 +368,7 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     $seen = [Win]::Consoles()
     if ($seen) { throw "나타난 창: $($seen -join ', ')" }
     $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 취소" }
-    Wait-For 40 '취소한 뒤 로그인 안내' { (& $count '로그인이 필요합니다') -ge 3 } | Out-Null
+    Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|Codex|Antigravity) 로그인$') -eq 3 } | Out-Null
     Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex, agy -ErrorAction SilentlyContinue) } | Out-Null
     "${seconds}초"
 }
