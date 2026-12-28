@@ -292,7 +292,7 @@ Check 'API 키를 자격 증명 관리자에만 저장하고 지움' {
 Check 'Claude Code statusline 연결과 해제' {
     Press $settingsTitle 'Claude Code에 연결'
     $command = try { Wait-For 5 '연결' { (Get-Content $claudeSettings -Raw | ConvertFrom-Json).statusLine.command | Where-Object { $_ -match 'usage-bridge' } } }
-    catch { throw "연결되지 않음: $((Text $settingsTitle) -split '\|' | Where-Object { $_ -match '없습니다' -and $_ -match '경로|설정' } | Select-Object -First 1)" }
+    catch { throw "연결되지 않음: $((Text $settingsTitle) -split '\|' | Where-Object { $_ -match '없습니다|못했습니다' -and $_ -match '경로|설정' } | Select-Object -First 1)" }
     foreach ($case in @(95, 'Git Bash'), @(97, 'PowerShell')) {
         $percent, $shell = $case
         $json = '{"rate_limits":{"five_hour":{"used_percentage":' + $percent + ',"resets_at":' + $soon.ToUnixTimeSeconds() + '}}}'
