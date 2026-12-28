@@ -191,6 +191,6 @@ pub fn open_settings(app: AppHandle) -> Result<()> {
 }
 
 #[tauri::command(async)]
-pub fn fit_widget(app: AppHandle, height: f64) -> Result<()> {
-    window::fit(&app, height).map_err(text)
+pub fn fit_widget(app: AppHandle, width: f64, height: f64) -> Result<()> {
+    window::fit(&app, width, height).map_err(text)
 }

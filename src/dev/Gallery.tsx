@@ -1,6 +1,6 @@
 import { App } from "../App";
 import { SourceContext } from "../usage/context";
-import { SIZES, type Theme, type UsageSnapshot } from "../usage/contract";
+import { type Settings, SIZES, type Theme, type UsageSnapshot } from "../usage/contract";
 import { devCases, devSettings, devSource } from "./fixtures";
 import "./gallery.css";
 
@@ -9,11 +9,19 @@ const typical = ["claude-code/cli-model-scoped-and-credits", "codex/additional-l
   .map(find)
   .filter((snapshot) => snapshot !== undefined);
 
-function Sample({ title, snapshots, size, theme }: { title: string; snapshots: UsageSnapshot[]; size: (typeof SIZES)[number]; theme: Theme }) {
+interface SampleProps {
+  title: string;
+  snapshots: UsageSnapshot[];
+  size: (typeof SIZES)[number];
+  theme: Theme;
+  changes?: Partial<Settings>;
+}
+
+function Sample({ title, snapshots, size, theme, changes }: SampleProps) {
   return (
     <figure className="sample">
       <figcaption>{title}</figcaption>
-      <SourceContext value={devSource(snapshots, { ...devSettings, size, theme })}>
+      <SourceContext value={devSource(snapshots, { ...devSettings, size, theme, ...changes })}>
         <App page="widget" />
       </SourceContext>
     </figure>
@@ -52,6 +60,9 @@ export function Gallery() {
     <div className={`gallery ${theme}`}>
       {SIZES.map((size) => (
         <Sample key={size} title={size} snapshots={typical} size={size} theme={theme} />
+      ))}
+      {SIZES.map((size) => (
+        <Sample key={size} title={`가로: ${size}`} snapshots={typical} size={size} theme={theme} changes={{ layout: "horizontal", collapsedTrends: ["codex"] }} />
       ))}
       {SIZES.map((size) => (
         <Sample key={size} title={`처음 실행: ${size}`} snapshots={firstRun} size={size} theme={theme} />

@@ -65,10 +65,10 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 | 도구 | 설치하는 것 | 보이는 한도 |
 |---|---|---|
 | Claude Code | Anthropic의 [Claude Code](https://code.claude.com/docs/en/setup) | Claude 웹, 데스크톱 앱, Claude Code가 [함께 쓰는 한도](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits) |
-| Codex | OpenAI의 [Codex](https://github.com/openai/codex) | ChatGPT 플랜의 Codex 한도. Plus, Pro, Business는 [ChatGPT와 함께 쓰는 한도](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)로 바뀌고 있습니다. Instant 채팅은 포함되지 않습니다 |
+| ChatGPT · Codex | OpenAI의 [Codex](https://github.com/openai/codex) | ChatGPT 플랜의 한도. Plus, Pro, Business는 [ChatGPT와 Codex가 함께 씁니다](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits). Instant 채팅은 포함되지 않습니다 |
 | Antigravity | Google의 [Antigravity CLI](https://antigravity.google/docs/cli/install) | Antigravity의 한도. **Gemini 앱의 채팅은 포함되지 않습니다** |
 
-- Codex는 **ChatGPT 계정**으로 로그인해야 합니다. API 키로 로그인하면 사용량이 나오지 않습니다.
+- Codex 프로그램에는 **ChatGPT 계정**으로 로그인해야 합니다. API 키로 로그인하면 사용량이 나오지 않습니다.
 - Gemini CLI는 2026-06-18에 개인 계정 지원이 끝나, 이 앱은 후속 도구인 Antigravity에서 값을 읽습니다.
 - 설치 프로그램은 터미널에서도 쓸 수 있도록 사용자 `PATH`에 자기 폴더를 추가합니다.
 
@@ -79,7 +79,7 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 | 도구 | macOS | Windows (PowerShell) | 로그인 |
 |---|---|---|---|
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` |
-| Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
+| ChatGPT · Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
 | Antigravity (1.5.22 이상) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy login` |
 
 ## 업데이트

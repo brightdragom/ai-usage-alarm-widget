@@ -34,7 +34,7 @@ function show(snapshots: UsageSnapshot[], settings: Partial<Settings> = {}, over
 }
 
 test.each(devCases)("%s: 세 크기로 그린다", async (_name, snapshot) => {
-  const expected = /^(Claude Code|Codex|Antigravity|OpenAI API|Claude API)$/;
+  const expected = /^(Claude Code|ChatGPT · Codex|Antigravity|OpenAI API|Claude API)$/;
   for (const size of ["small", "medium", "large"] as const) {
     show([snapshot], { size });
     // oxlint-disable-next-line no-await-in-loop -- 화면을 하나씩 확인한다
@@ -52,7 +52,7 @@ test("로그아웃 상태에서는 값 대신 할 일을 보여준다", async ()
   show([snapshotOf("codex/not-signed-in")]);
   expect(await screen.findByText("로그인이 필요합니다")).toBeTruthy();
   expect(screen.getByText("ChatGPT 계정")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Codex 로그인" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" })).toBeTruthy();
 });
 
 test("작은 크기는 가장 빠듯한 한도만, 오래된 값이면 측정 시각도 보여준다", async () => {
@@ -76,6 +76,62 @@ test("한도를 고르면 그 한도의 추이로 바뀐다", async () => {
   expect(await screen.findByRole("img", { name: /^7일/ })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /5시간/ }));
   expect(await screen.findByRole("img", { name: /^5시간/ })).toBeTruthy();
+});
+
+test("그래프를 도구마다 접고 펼치며, 그 선택을 저장한다", async () => {
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([snapshotOf("claude-code/both-windows"), snapshotOf("codex/both-windows-with-credits")], {}, { updateSettings });
+  expect(await screen.findAllByRole("img")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code 그래프", expanded: true }));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, collapsedTrends: ["claude-code"] });
+  // 막대는 남고, 접은 동안에는 한도를 골라도 바뀌는 것이 없으므로 단추가 아니다.
+  await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(1));
+  expect(screen.getByText("사용 41%")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /사용 41%/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code 그래프", expanded: false }));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, collapsedTrends: [] });
+  cleanup();
+  show([snapshotOf("claude-code/both-windows")], { size: "small" });
+  expect(await screen.findByText("사용 41%")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /그래프/ })).toBeNull();
+});
+
+test.each([
+  [1920, "small", "repeat(3, var(--card))"],
+  [1920, "medium", "repeat(3, var(--card))"],
+  [1024, "medium", "repeat(3, var(--card))"],
+  [800, "medium", "repeat(2, var(--card))"],
+  [300, "medium", "repeat(1, var(--card))"],
+] as const)("가로 배치: 너비 %i인 화면에서 %s 크기", async (availWidth, size, columns) => {
+  const display = vi.spyOn(window.screen, "availWidth", "get").mockReturnValue(availWidth);
+  show(["claude-code/both-windows", "codex/both-windows-with-credits", "antigravity/cli-two-groups"].map(snapshotOf), { size, layout: "horizontal" });
+  const heading = await within(document.body).findByRole("heading", { name: "Claude Code" });
+  expect(heading.closest<HTMLElement>(".cards")?.style.gridTemplateColumns).toBe(columns);
+  display.mockRestore();
+});
+
+test("최소화하면 사라지고, 트레이 아이콘에 마우스를 올린 동안에만 보인다", async () => {
+  const listeners = new Set<(peeking: boolean) => void>();
+  const peek = (peeking: boolean) => act(() => listeners.forEach((listener) => listener(peeking)));
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([snapshotOf("claude-code/both-windows")], {}, {
+    updateSettings,
+    onPeekChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  await screen.findByText("사용 41%");
+  fireEvent.click(screen.getByRole("button", { name: "최소화" }));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, visible: false });
+  expect(screen.queryByText("사용 41%")).toBeNull();
+  peek(true);
+  expect(await screen.findByText("사용 41%")).toBeTruthy();
+  peek(false);
+  expect(screen.queryByText("사용 41%")).toBeNull();
+  peek(true);
+  fireEvent.click(await screen.findByRole("button", { name: "계속 보이기" }));
+  expect(updateSettings).toHaveBeenLastCalledWith(devSettings);
 });
 
 test("사용량이 바뀌면 다시 읽는다", async () => {
@@ -111,12 +167,12 @@ test("불러오지 못하면 이유를 보여주고, 숨기면 아무것도 그�
 test("설정을 바꾸면 전체 설정을 저장한다", async () => {
   const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
   show([snapshotOf("codex/not-signed-in")], {}, { updateSettings }, "settings");
-  fireEvent.click(await screen.findByLabelText("Codex"));
+  fireEvent.click(await screen.findByLabelText("ChatGPT · Codex"));
   expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, hiddenProviders: ["codex"] });
   fireEvent.click(screen.getByLabelText("50%"));
   expect(updateSettings.mock.lastCall?.[0].alertPercents).toEqual([50, 80, 95]);
 
-  const path = screen.getByLabelText("Codex 실행 파일 경로");
+  const path = screen.getByLabelText("ChatGPT · Codex 실행 파일 경로");
   fireEvent.change(path, { target: { value: " /opt/codex " } });
   fireEvent.blur(path);
   expect(updateSettings.mock.lastCall?.[0].programs).toEqual({ codex: "/opt/codex" });
@@ -128,7 +184,7 @@ test("연결한 도구가 없으면 설정을 열지 않고 위젯에서 바로 
   show([...missing, snapshotOf("codex/not-signed-in")], {}, { connectTool });
   fireEvent.click(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" }));
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
-  fireEvent.click(screen.getByRole("button", { name: "Codex 로그인" }));
+  fireEvent.click(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }));
   expect(connectTool.mock.calls).toEqual([["claude-code"], ["codex"]]);
   expect(screen.getByRole("button", { name: "Antigravity 설치하고 로그인" })).toBeTruthy();
 });
@@ -150,12 +206,12 @@ test("다른 도구가 먼저 연결돼도, 연결하는 중이거나 실패한 
       return () => listeners.delete(listener);
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Codex 설치하고 로그인" }));
+  fireEvent.click(await screen.findByRole("button", { name: "ChatGPT · Codex 설치하고 로그인" }));
   steps = { codex: "installing" };
   snapshots = [snapshotOf("claude-code/both-windows"), missing];
   act(() => listeners.forEach((listener) => listener()));
   expect(await screen.findByText("사용 41%")).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Codex 취소" }));
+  fireEvent.click(await screen.findByRole("button", { name: "ChatGPT · Codex 취소" }));
   expect(cancelConnectTool).toHaveBeenCalledWith("codex");
 
   steps = {};
@@ -164,7 +220,7 @@ test("다른 도구가 먼저 연결돼도, 연결하는 중이거나 실패한 
     listeners.forEach((listener) => listener());
   });
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
-  expect(await screen.findByRole("button", { name: "Codex 설치하고 로그인" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "ChatGPT · Codex 설치하고 로그인" })).toBeTruthy();
 });
 
 test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주고 취소할 수 있다", async () => {
@@ -190,7 +246,7 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   const install = await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" });
   expect(install.textContent).toBe("설치하고 로그인");
   expect(screen.getByText(/Anthropic의 공식 프로그램을 내려받아/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Codex 로그인" }).textContent).toBe("로그인");
+  expect(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }).textContent).toBe("로그인");
   expect(screen.queryByRole("button", { name: /^Antigravity/ })).toBeNull();
 
   fireEvent.click(install);

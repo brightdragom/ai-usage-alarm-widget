@@ -58,6 +58,22 @@ public static class Win {
             while (watching) { Look((window, title) => { if (!before.ContainsKey(window)) seen[window] = title; }); Thread.Sleep(10); }
         }) { IsBackground = true }.Start();
     }
+    [StructLayout(LayoutKind.Sequential)] struct ICON { public int Size; public IntPtr Window; public uint Id; public Guid Guid; }
+    [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref ICON icon, out RECT rect);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    // 앱이 만든 트레이 아이콘의 자리. 찾지 못하면 비어 있다.
+    public static RECT TrayIcon(uint process) {
+        var rect = new RECT();
+        for (var window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "tray_icon_app", null); window != IntPtr.Zero; window = FindWindowEx(IntPtr.Zero, window, "tray_icon_app", null)) {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            if (owner != process) continue;
+            for (uint id = 0; id < 8; id++) {
+                var icon = new ICON { Size = Marshal.SizeOf(typeof(ICON)), Window = window, Id = id };
+                if (Shell_NotifyIconGetRect(ref icon, out rect) == 0) return rect;
+            }
+        }
+        return new RECT();
+    }
     public static string[] Consoles() { watching = false; var titles = new string[seen.Count]; seen.Values.CopyTo(titles, 0); return titles; }
 }
 '@
@@ -193,7 +209,7 @@ Check '도구를 자동으로 찾아 값을 표시' {
     Wait-Text $widgetTitle '사용 84%' 40
     Wait-Text $widgetTitle '사용 31%'
     Wait-Text $widgetTitle '로그인이 필요합니다'
-    '84%, 31%, Codex 로그인 안내'
+    '84%, 31%, ChatGPT · Codex 로그인 안내'
 }
 Check '80% 알림 기록' { Wait-For 10 'alerts.json 기록' { (Get-Content "$data\alerts.json" -Raw) -match '"threshold":\s*80' } }
 Check '조회할 때 콘솔 창이 깜빡이지 않음' {
@@ -251,7 +267,7 @@ Check '설정 창' {
     Test-Transparency 'settings'
 }
 Check '설정에서 로그인하면 값이 나오고 브라우저는 남음' {
-    Press $settingsTitle 'Codex 로그인'
+    Press $settingsTitle 'ChatGPT · Codex 로그인'
     Wait-Text $settingsTitle '브라우저에서 로그인을 마쳐'
     Wait-Text $widgetTitle '사용 47%'
     Start-Sleep 1
@@ -335,6 +351,79 @@ Check '크기가 여러 번 바뀐 뒤의 모서리' {
         Test-Transparency "size-$size"
     }
 }
+function Choose($name, $key) {
+    if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
+    (Element $settingsTitle $name 'ComboBox').SetFocus()
+    [Windows.Forms.SendKeys]::SendWait($key)
+}
+Check '그래프를 접으면 창이 줄고 펼치면 돌아옴' {
+    $height = { $rect = [Win]::Rect((Window $widgetTitle)); $rect.B - $rect.T }
+    $full = & $height
+    $trend = { (Element $widgetTitle 'Claude Code 그래프' 'Button').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern) }
+    (& $trend).Collapse()
+    Wait-For 10 '창이 줄어듦' { (& $height) -lt $full } | Out-Null
+    $folded = & $height
+    if ((Settings).collapsedTrends -notcontains 'claude-code') { throw '접은 상태가 저장되지 않음' }
+    (& $trend).Expand()
+    Wait-For 10 '창이 돌아옴' { (& $height) -eq $full } | Out-Null
+    "$full -> $folded -> $full"
+}
+Check '가로 배치는 화면 안에서 펼쳐지고, 세로로 바꾸면 원래 자리' {
+    $before = [Win]::Rect((Window $widgetTitle))
+    Choose '배치' '가'
+    Wait-For 10 '너비가 늘어남' { $rect = [Win]::Rect((Window $widgetTitle)); $rect.R - $rect.L -ge 640 } | Out-Null
+    Start-Sleep 1
+    Test-Transparency 'layout-horizontal'
+    $wide = [Win]::Rect((Window $widgetTitle))
+    $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    if ($wide.L -lt $area.Left -or $wide.R -gt $area.Right) { throw "화면 밖으로 나감: $($wide.L)~$($wide.R)" }
+    Choose '배치' '세'
+    Wait-For 10 '원래 크기와 자리' { $rect = [Win]::Rect((Window $widgetTitle)); "$($rect.L),$($rect.T),$($rect.R)" -eq "$($before.L),$($before.T),$($before.R)" } | Out-Null
+    "$($before.L)~$($before.R) -> $($wide.L)~$($wide.R) -> $($before.L)~$($before.R)"
+}
+# 자홍색 화면이 작업 표시줄까지 덮고 있으므로 먼저 치운다.
+Stop-Process $backdrop -Force -ErrorAction SilentlyContinue
+Check '최소화하면 숨고, 트레이 아이콘에 마우스를 올린 동안만 보임' {
+    # 새 아이콘은 ^ 안에 숨어 있다. 사용자가 작업 표시줄로 끌어낸 것과 같은 상태로 만든다.
+    Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
+        Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -match 'ai-usage-widget' } |
+        ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 }
+    [Win]::SetCursorPos(10, 10) | Out-Null
+    $before = [Win]::Rect((Window $widgetTitle))
+    $hidden = { [Win]::Find($widgetTitle) -eq [IntPtr]::Zero }
+    Press $widgetTitle '최소화'
+    Wait-For 5 '위젯 숨김' $hidden | Out-Null
+    if ((Settings).visible) { throw '최소화한 상태가 저장되지 않음' }
+    # 설정 창이 열려 있으면 이 앱이 이미 포커스를 갖고 있어, 위젯이 포커스를 뺏는지 알 수 없다.
+    if ([Win]::Find($settingsTitle) -ne [IntPtr]::Zero) {
+        [Win]::PostMessage([Win]::Find($settingsTitle), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        Wait-For 5 '설정 창 닫힘' { [Win]::Find($settingsTitle) -eq [IntPtr]::Zero } | Out-Null
+    }
+    $icon = Wait-For 10 '트레이 아이콘' { $rect = [Win]::TrayIcon($script:process.Id); if ($rect.R -gt $rect.L) { $rect } }
+    $x = [int](($icon.L + $icon.R) / 2); $y = [int](($icon.T + $icon.B) / 2)
+    $hover = { foreach ($step in -2..2) { [Win]::SetCursorPos($x + $step, $y) | Out-Null; [Win]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
+    & $hover
+    try { Wait-For 5 '마우스를 올리면 위젯이 나타남' { [Win]::Find($widgetTitle) } | Out-Null }
+    catch { throw "$($_.Exception.Message) (아이콘 $($icon.L),$($icon.T)~$($icon.R),$($icon.B))" }
+    Start-Sleep 1
+    (Capture 'peek').Dispose()
+    $peek = [Win]::Rect((Window $widgetTitle))
+    if ($peek.B -gt $icon.T -or $peek.R -lt $icon.L) { throw "아이콘 옆이 아님: $($peek.L),$($peek.T)~$($peek.R),$($peek.B)" }
+    if ([Win]::Foreground() -eq $script:process.Id) { throw '포커스를 가져감' }
+    # 위젯으로 마우스를 옮겨도 남아 있고, 치우면 숨는다.
+    [Win]::SetCursorPos($peek.L + 100, $peek.B - 30) | Out-Null
+    Start-Sleep 2
+    if (& $hidden) { throw '위젯 위에 마우스가 있는데 숨음' }
+    [Win]::SetCursorPos(10, 10) | Out-Null
+    Wait-For 5 '마우스를 치우면 숨음' $hidden | Out-Null
+    & $hover
+    Press $widgetTitle '계속 보이기'
+    [Win]::SetCursorPos(10, 10) | Out-Null
+    Start-Sleep 2
+    $after = [Win]::Rect((Window $widgetTitle))
+    if ($after.L -ne $before.L -or $after.T -ne $before.T) { throw "원래 자리 $($before.L),$($before.T) 대신 $($after.L),$($after.T)" }
+    "아이콘 $($icon.L),$($icon.T), 잠깐 뜬 자리 $($peek.L),$($peek.T)"
+}
 Check '메모리와 유휴 CPU' {
     Start-Sleep 5
     $before = (Family | Measure-Object CPU -Sum).Sum
@@ -351,7 +440,7 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
     Press $widgetTitle '지금 새로고침'
     $count = { param($name) @(Elements $settingsTitle | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }).Count }
-    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; Codex = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; Antigravity = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
+    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; 'ChatGPT · Codex' = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; Antigravity = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
     try { Wait-For 30 '설치 단추 세 개' { (& $count '설치하고 로그인$') -eq 3 } | Out-Null }
     catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     (Capture 'connect-before').Dispose()
@@ -369,7 +458,7 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     $seen = [Win]::Consoles()
     if ($seen) { throw "나타난 창: $($seen -join ', ')" }
     $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 취소" }
-    Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|Codex|Antigravity) 로그인$') -eq 3 } | Out-Null
+    Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|ChatGPT · Codex|Antigravity) 로그인$') -eq 3 } | Out-Null
     Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex, agy -ErrorAction SilentlyContinue) } | Out-Null
     "${seconds}초"
 }
@@ -398,7 +487,6 @@ Check '제거' {
     Start-Process "$installed\uninstall.exe" '/S' -Wait
     Wait-For 20 '설치 폴더 삭제' { -not (Test-Path $app) } | Out-Null
 }
-Stop-Process $backdrop -Force -ErrorAction SilentlyContinue
 
 $table = @('| 결과 | 항목 | 내용 |', '|---|---|---|') + ($results | ForEach-Object { "| $($_.결과) | $($_.항목) | $($_.내용) |" })
 $table | Set-Content "$Out\result.md"

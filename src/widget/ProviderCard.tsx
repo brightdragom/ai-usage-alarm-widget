@@ -15,9 +15,12 @@ interface ProviderCardProps {
   size: Size;
   connecting: ConnectStep | undefined;
   onConnect: () => void;
+  /** 그래프를 접었는지. 작은 크기에는 그래프가 없다. */
+  collapsed: boolean;
+  onToggleTrend: () => void;
 }
 
-export function ProviderCard({ snapshot, size, connecting, onConnect }: ProviderCardProps) {
+export function ProviderCard({ snapshot, size, connecting, onConnect, collapsed, onToggleTrend }: ProviderCardProps) {
   const { provider, plan, status, reason, observedAt } = snapshot;
   const windows = activeWindows(snapshot);
   const name = providerName(provider);
@@ -39,6 +42,20 @@ export function ProviderCard({ snapshot, size, connecting, onConnect }: Provider
             ? tight?.resetsAt && <Countdown resetsAt={tight.resetsAt} />
             : observedAt !== null && <Age observedAt={observedAt} />}
         </span>
+        {size !== "small" && tight && (
+          <button
+            type="button"
+            className="icon toggle"
+            aria-label={`${name} 그래프`}
+            title={`그래프 ${collapsed ? "펼치기" : "접기"}`}
+            aria-expanded={!collapsed}
+            onClick={onToggleTrend}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d={collapsed ? "M4 6l4 4 4-4" : "M4 10l4-4 4 4"} />
+            </svg>
+          </button>
+        )}
       </header>
       {connect && (
         <div className="connect">
@@ -56,8 +73,9 @@ export function ProviderCard({ snapshot, size, connecting, onConnect }: Provider
           <UsageRow usageWindow={tight} countdown={false} />
         </div>
       )}
-      {size === "medium" && tight && <SelectableWindows snapshot={snapshot} windows={windows} initial={tight.id} />}
-      {size === "large" && windows.map((window) => <DetailedWindow key={window.id} snapshot={snapshot} window={window} />)}
+      {size !== "small" && collapsed && windows.map((window) => <DetailedWindow key={window.id} window={window} />)}
+      {size === "medium" && !collapsed && tight && <SelectableWindows snapshot={snapshot} windows={windows} initial={tight.id} />}
+      {size === "large" && !collapsed && windows.map((window) => <DetailedWindow key={window.id} snapshot={snapshot} window={window} />)}
       {(size !== "small" || !tight) && spending !== "" && <p className="credits">{spending}</p>}
     </section>
   );
@@ -91,11 +109,12 @@ function SelectableWindows({ snapshot, windows, initial }: { snapshot: UsageSnap
   );
 }
 
-function DetailedWindow({ snapshot, window }: { snapshot: UsageSnapshot; window: UsageWindow }) {
+/** `snapshot`이 없으면 그래프 없이 막대만 보여준다. */
+function DetailedWindow({ snapshot, window }: { snapshot?: UsageSnapshot; window: UsageWindow }) {
   return (
     <div className="window">
       <UsageRow usageWindow={window} />
-      <WindowTrend snapshot={snapshot} window={window} />
+      {snapshot && <WindowTrend snapshot={snapshot} window={window} />}
     </div>
   );
 }

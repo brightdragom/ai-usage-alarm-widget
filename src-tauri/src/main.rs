@@ -4,6 +4,7 @@
 mod app;
 mod commands;
 mod notify;
+mod peek;
 mod tray;
 mod window;
 

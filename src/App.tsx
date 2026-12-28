@@ -8,6 +8,7 @@ import { Widget } from "./widget/Widget";
 export function App({ page }: { page: "widget" | "settings" }) {
   const source = useSource();
   const [settings, setSettings] = useState<Settings>();
+  const [peeking, setPeeking] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -16,15 +17,15 @@ export function App({ page }: { page: "widget" | "settings" }) {
     return unsubscribe;
   }, [source]);
 
+  useEffect(() => source.onPeekChanged(setPeeking), [source]);
+
   if (error !== undefined) return <p role="alert">설정을 다루지 못했습니다. {error}</p>;
   if (!settings) return null;
-  if (page === "settings") {
-    const change = (next: Settings) => {
-      setSettings(next);
-      source.updateSettings(next).then(setSettings, (reason: unknown) => setError(String(reason)));
-    };
-    return <SettingsPage settings={settings} onChange={change} />;
-  }
-  // 숨긴 동안에는 타이머와 렌더링을 모두 멈춘다.
-  return settings.visible ? <Widget settings={settings} /> : null;
+  const change = (next: Settings) => {
+    setSettings(next);
+    source.updateSettings(next).then(setSettings, (reason: unknown) => setError(String(reason)));
+  };
+  if (page === "settings") return <SettingsPage settings={settings} onChange={change} />;
+  // 최소화한 동안에는 타이머와 렌더링을 모두 멈춘다.
+  return settings.visible || peeking ? <Widget settings={settings} onChange={change} /> : null;
 }

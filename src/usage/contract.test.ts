@@ -7,6 +7,7 @@ import {
   type Forecast,
   type HistoryPoint,
   type HistorySeries,
+  LAYOUTS,
   PERIODS,
   REASONS,
   type Settings,
@@ -53,12 +54,14 @@ const pointKeys: Record<keyof HistoryPoint, true> = { observedAt: true, usedPerc
 const forecastKeys: Record<keyof Forecast, true> = { exhaustsAt: true, percentAtReset: true };
 const settingsKeys: Record<keyof Settings, true> = {
   size: true,
+  layout: true,
   theme: true,
   alwaysOnTop: true,
   visible: true,
   pollIntervalSecs: true,
   alertPercents: true,
   hiddenProviders: true,
+  collapsedTrends: true,
   programs: true,
   apiBudgets: true,
   position: true,
@@ -88,5 +91,6 @@ test("이력과 설정의 필드 이름이 예시와 같다", () => {
   expect(sorted(Object.keys(forecastKeys))).toEqual(sorted(Object.keys(series?.forecast ?? {})));
   expect(sorted(Object.keys(settingsKeys))).toEqual(sorted(Object.keys(settingsExample)));
   expect(SIZES).toContain(settingsExample.size);
+  expect(LAYOUTS).toContain(settingsExample.layout);
   expect(THEMES).toContain(settingsExample.theme);
 });

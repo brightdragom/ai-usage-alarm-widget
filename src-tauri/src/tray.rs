@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, Wry};
 use usage_core::{Reason, Status, UsageSnapshot, UsageWindow};
 
 use crate::app::{self, App};
-use crate::window;
+use crate::{peek, window};
 
 const TRAY: &str = "main";
 const TOGGLE: &str = "toggle";
@@ -36,7 +36,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             }
             QUIT => app.exit(0),
             _ => {}
-        });
+        })
+        .on_tray_icon_event(|tray, event| peek::on_tray_event(tray.app_handle(), &event));
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -52,24 +53,38 @@ pub fn update(app: &AppHandle) {
     };
     let result = menu(app, &snapshots).and_then(|menu| {
         tray.set_menu(Some(menu))?;
-        let tightest = tightest(&snapshots);
         // macOS 메뉴 막대에는 숫자를 바로 보여주고, Windows에는 글자 자리가 없어 도움말로 보여준다.
         #[cfg(target_os = "macos")]
-        tray.set_title(tightest.map(|(_, _, used)| format!("{used:.0}%")))?;
-        tray.set_tooltip(Some(match tightest {
-            Some((name, window, used)) => format!("{name} {} 사용 {used:.0}%", label(window)),
-            None => "AI 사용량".to_owned(),
-        }))
+        tray.set_title(tightest(&snapshots).map(|(_, _, used)| format!("{used:.0}%")))?;
+        Ok(())
     });
     if let Err(error) = result {
         eprintln!("트레이를 갱신하지 못함: {error}");
+    }
+    update_tooltip(app);
+}
+
+/// 위젯을 잠깐 띄운 동안에는 도움말이 위젯을 가리지 않게 비운다.
+pub fn update_tooltip(app: &AppHandle) {
+    let state = app.state::<App>();
+    let snapshots = state.monitor().map(|m| m.snapshots()).unwrap_or_default();
+    let text = peek::icon(app)
+        .is_none()
+        .then(|| match tightest(&snapshots) {
+            Some((name, window, used)) => format!("{name} {} 사용 {used:.0}%", label(window)),
+            None => "AI 사용량".to_owned(),
+        });
+    if let Some(tray) = app.tray_by_id(TRAY)
+        && let Err(error) = tray.set_tooltip(text)
+    {
+        eprintln!("트레이의 도움말을 바꾸지 못함: {error}");
     }
 }
 
 fn menu(app: &AppHandle, snapshots: &[UsageSnapshot]) -> tauri::Result<Menu<Wry>> {
     let visible = app.state::<App>().settings().visible;
     let toggle = if visible {
-        "위젯 숨기기"
+        "위젯 최소화"
     } else {
         "위젯 보이기"
     };
@@ -92,7 +107,7 @@ fn menu(app: &AppHandle, snapshots: &[UsageSnapshot]) -> tauri::Result<Menu<Wry>
 pub fn provider_name(id: &str) -> &str {
     match id {
         "claude-code" => "Claude Code",
-        "codex" => "Codex",
+        "codex" => "ChatGPT · Codex",
         "antigravity" => "Antigravity",
         "openai-api" => "OpenAI API",
         "claude-api" => "Claude API",
@@ -173,7 +188,7 @@ mod tests {
             line("claude-code/both-windows"),
             "Claude Code  5시간 24% · 7일 41%"
         );
-        assert_eq!(line("codex/not-signed-in"), "Codex  확인 필요");
+        assert_eq!(line("codex/not-signed-in"), "ChatGPT · Codex  확인 필요");
         assert_eq!(
             line("claude-code/source-idle"),
             "Claude Code  5시간 24% · 7일 41% · 오래된 값"
@@ -194,7 +209,7 @@ mod tests {
         let (name, window, used) = tightest(&snapshots).unwrap();
         assert_eq!(
             (name, label(window).as_str(), used),
-            ("Codex", "Example Model 5시간", 70.0)
+            ("ChatGPT · Codex", "Example Model 5시간", 70.0)
         );
         assert!(tightest(&snapshots[..1]).is_none());
     }

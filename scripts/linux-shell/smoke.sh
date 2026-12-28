@@ -56,26 +56,45 @@ wait_for 5 setting '"x": 200' || fail "옮긴 위치가 저장되지 않음"
 timeout 10 "$app" || fail "두 번째 실행이 바로 끝나지 않음"
 kill -0 "$pid" || fail "두 번째 실행 뒤 원래 앱이 죽음"
 
-# 새로고침 버튼 옆의 설정 버튼을 누른다.
-xdotool mousemove $((200 + 320 - 28)) $((150 + 20)) click 1
+# Claude 이름 줄의 오른쪽 끝에 있는 단추로 그래프를 접으면 창이 줄고, 다시 누르면 돌아온다.
+eval "$(geometry)"; full=$HEIGHT
+shorter() { eval "$(geometry)"; [ "$HEIGHT" -lt "$((full - 10))" ]; }
+restored() { eval "$(geometry)"; [ "$HEIGHT" = "$full" ]; }
+xdotool mousemove 499 200 click 1
+wait_for 5 shorter || fail "그래프를 접어도 창이 줄지 않음"
+wait_for 5 setting '"claude-code"$' || fail "접은 상태가 저장되지 않음"
+import -window root "$out/collapsed.png"
+xdotool mousemove 499 200 click 1
+wait_for 5 restored || fail "그래프를 펼쳐도 창이 돌아오지 않음"
+
+# 위젯 오른쪽 위에는 새로고침, 설정, 최소화 버튼이 26px 간격으로 있다.
+xdotool mousemove $((200 + 320 - 54)) $((150 + 20)) click 1
 wait_for 15 window "AI Usage Widget 설정" || fail "설정 창이 열리지 않음"
 sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
 
 # Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
-xdotool mousemove 46 614 click 1
+xdotool mousemove 46 656 click 1
 sleep 1.5
 import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
 wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
 
 hidden() { ! window "AI Usage Widget"; }
 # 설정 창의 "위젯 표시"를 끈다. 창 관리자가 없어 설정 창은 화면의 왼쪽 위에 뜬다.
-xdotool mousemove 28 190 click 1
+xdotool mousemove 28 232 click 1
 wait_for 5 hidden || fail "표시를 꺼도 위젯이 숨지 않음 (settings.png에서 체크 상자의 위치가 바뀌었는지 확인)"
 setting '"visible": false' || fail "숨긴 상태가 저장되지 않음"
 kill -0 "$pid" || fail "위젯을 숨기자 앱이 끝남"
 timeout 10 "$app" || fail "숨긴 상태에서 두 번째 실행이 끝나지 않음"
 wait_for 5 window "AI Usage Widget" || fail "다시 실행해도 위젯이 나타나지 않음"
+
+# 위젯의 최소화 버튼. 트레이 아이콘에 마우스를 올리는 것은 Linux에서 볼 수 없어 windows-smoke.ps1이 확인한다.
+xdotool mousemove $((200 + 320 - 28)) $((150 + 20)) click 1
+wait_for 5 hidden || fail "최소화해도 위젯이 숨지 않음"
+timeout 10 "$app" || fail "최소화한 상태에서 두 번째 실행이 끝나지 않음"
+wait_for 5 window "AI Usage Widget" || fail "최소화한 뒤 다시 실행해도 위젯이 나타나지 않음"
+eval "$(geometry)"
+[ "$X,$Y" = 200,150 ] || fail "최소화한 뒤 원래 자리로 돌아오지 않음: $X,$Y"
 
 # 설정 창을 끝까지 내려 맨 아래의 "Claude Code에 연결"을 누른다. 위젯과 겹치지 않는 왼쪽 끝을 쓴다.
 claude_settings=$HOME/.claude/settings.json
@@ -106,4 +125,19 @@ cpu() { local sum=0 p; for p in $(family); do sum=$((sum + $(awk '{print $14+$15
 rss=$(ps -o rss= -p "$(family | paste -sd, | tr -d ' ')" | awk '{s+=$1} END {print int(s/1024)}')
 before=$(cpu); sleep 10; after=$(cpu)
 echo "메모리 합계 ${rss}MB, 유휴 CPU $(awk "BEGIN {printf \"%.1f\", ($after-$before)/10}")%"
+
+# 가로 배치. 도구 세 개가 한 줄에 놓이고, 오른쪽에 두었으면 왼쪽으로 펼쳐 화면 안에 남는다.
+kill "$pid"; wait_for 5 stopped "$pid" || fail "종료되지 않음"
+node -e '
+  const fs = require("fs"), file = process.argv[1], settings = JSON.parse(fs.readFileSync(file));
+  settings.position.x = 900;
+  fs.writeFileSync(file, JSON.stringify({ ...settings, layout: "horizontal" }));
+' "$AI_USAGE_WIDGET_DATA_DIR/settings.json"
+"$app" & pid=$!
+wide() { eval "$(geometry)"; [ "$WIDTH,$X,$Y" = 962,258,150 ]; }
+wait_for 20 wide || fail "가로 배치의 크기나 자리가 다름: ${WIDTH:-}x${HEIGHT:-} ${X:-},${Y:-}"
+sleep 2
+import -window root "$out/horizontal.png"
+setting '"x": *900' || fail "앱이 옮긴 자리를 사용자가 정한 자리로 저장함"
+echo "가로 배치 ${WIDTH}x$HEIGHT, 위치 $X,$Y"
 echo "통과"

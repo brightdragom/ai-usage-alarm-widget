@@ -22,7 +22,8 @@
 **한도의 범위** (2026-12-28 공식 문서 확인)
 - Claude: [claude.ai, Claude Code, Claude Desktop의 사용량이 같은 한도에 들어간다](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits). CLI 값이 데스크톱 앱 사용량까지 포함한다.
 - ChatGPT: [12월부터 Plus, Pro, Business는 ChatGPT와 Codex가 사용량을 같이 쓴다](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits). Instant 텍스트 채팅은 빠진다.
-  적용이 끝났는지, CLI의 값도 합산되는지는 문서에 없다. **로그인한 계정으로 확인해야 한다.**
+  2026-12-28에 Plus 계정의 사용량 화면(설정 → 사용량)에서 "ChatGPT와 Codex 전체에서 함께 사용"이라는 안내를 확인했다. 위젯의 Codex 값과 한도의 종류, 리셋 시각이 같았다.
+  사용률은 사용 중에 몇 분 간격으로 읽어 화면이 더 컸고, 화면의 값도 계속 늘고 있었다. **같은 시각에 읽은 값으로는 아직 비교하지 못했다.**
 - Gemini 앱 채팅이 Antigravity 한도에 들어간다는 근거는 찾지 못했다.
 
 **찾는 순서**: 사용자가 지정한 경로 → `PATH` → 공식 설치 폴더 → 데스크톱 앱이 사용자 폴더에 둔 CLI → 스토어 앱 폴더의 CLI
@@ -43,7 +44,10 @@
 - Antigravity 데스크톱 앱에 `agy`가 들어 있다는 근거는 찾지 못했다. Gemini 앱에도 없다. 항상 설치해야 한다.
 
 Codex는 [앱과 CLI가 같은 `.codex` 폴더를 쓰므로](https://developers.openai.com/codex/app/windows) 앱의 로그인을 이어 쓸 수 있다. Antigravity도 [한 번 로그인하면 앱과 CLI가 함께 쓴다](https://antigravity.google/docs/cli/install).
-Claude 데스크톱 앱의 로그인은 CLI와 이어진다는 문서가 없어 따로 로그인해야 할 수 있다. 셋 다 실제 앱으로는 아직 확인하지 못했다.
+Claude 데스크톱 앱의 로그인은 CLI와 이어진다는 문서가 없어 따로 로그인해야 할 수 있다.
+
+2026-12-28에 데스크톱 앱을 쓰는 개인 Windows PC 한 대에서 확인했다: Codex는 로그인 없이 바로 값이 나왔고, Claude는 **로그인** 버튼이 나와 한 번 로그인한 뒤 값이 나왔다.
+위 표의 어느 위치에서 찾았는지는 보지 못했다. Antigravity는 아직 확인하지 못했다.
 
 **설치와 로그인** (2026-12-28 확인)
 - 설치 스크립트의 주소는 `connect.rs`의 `installer`에만 둔다. 세 도구를 실제로 설치해 앱이 바로 찾는 것을 확인했다 (Linux와 macOS는 임시 `HOME`, Windows Server 2025는 화면의 버튼으로). CI가 매번 다시 확인한다.
@@ -89,7 +93,7 @@ Windows의 `WindowsApps\Claude.exe`는 데스크톱 앱을 여는 별칭이므�
 [Anthropic 정책](https://code.claude.com/docs/en/legal-and-compliance)은 개발자가 Claude.ai 자격증명이나 세션 토큰을
 수집, 저장, 중개하는 것을 금지한다.
 
-## Codex
+## Codex (화면 이름: ChatGPT · Codex)
 
 문서: https://github.com/openai/codex/tree/main/codex-rs/app-server
 

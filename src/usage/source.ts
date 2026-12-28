@@ -20,8 +20,10 @@ export interface Source {
   connection: () => Promise<Connection>;
   setConnected: (connected: boolean) => Promise<Connection>;
   openSettings: () => Promise<void>;
-  fitWidget: (height: number) => Promise<void>;
+  fitWidget: (width: number, height: number) => Promise<void>;
   /** 구독을 끝내는 함수를 돌려준다. */
   onUsageChanged: (listener: () => void) => () => void;
   onSettingsChanged: (listener: (settings: Settings) => void) => () => void;
+  /** 최소화한 위젯을 트레이 아이콘 옆에 잠깐 띄우거나 다시 숨길 때. */
+  onPeekChanged: (listener: (peeking: boolean) => void) => () => void;
 }

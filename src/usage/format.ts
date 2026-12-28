@@ -3,7 +3,7 @@ import type { Reason, UsageSnapshot, UsageWindow } from "./contract";
 /** 설치된 CLI로 조회하는 도구. */
 const TOOL_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
-  codex: "Codex",
+  codex: "ChatGPT · Codex",
   antigravity: "Antigravity",
 };
 /** 사용자가 키를 등록해야 조회하는 API 종량제. */

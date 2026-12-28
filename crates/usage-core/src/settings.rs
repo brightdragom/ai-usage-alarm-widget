@@ -16,6 +16,7 @@ use crate::schedule::{DEFAULT_INTERVAL_SECS, MIN_INTERVAL_SECS};
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub size: WidgetSize,
+    pub layout: Layout,
     pub theme: Theme,
     pub always_on_top: bool,
     pub visible: bool,
@@ -23,6 +24,8 @@ pub struct Settings {
     /// 이 사용률(%)을 넘으면 알린다. 비어 있으면 알리지 않는다.
     pub alert_percents: Vec<u32>,
     pub hidden_providers: Vec<String>,
+    /// 위젯에서 그래프를 접어 둔 도구.
+    pub collapsed_trends: Vec<String>,
     /// 자동으로 찾지 못할 때 사용자가 지정한 실행 파일.
     pub programs: BTreeMap<String, PathBuf>,
     /// 키를 등록한 API와 월 예산(달러). 예산을 정하지 않았으면 `None`. 키는 여기에 두지 않는다.
@@ -38,6 +41,14 @@ pub enum WidgetSize {
     Large,
 }
 
+/// 도구를 쌓는 방향.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    Vertical,
+    Horizontal,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -50,12 +61,14 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             size: WidgetSize::Medium,
+            layout: Layout::Vertical,
             theme: Theme::System,
             always_on_top: true,
             visible: true,
             poll_interval_secs: DEFAULT_INTERVAL_SECS,
             alert_percents: vec![80, 95],
             hidden_providers: Vec::new(),
+            collapsed_trends: Vec::new(),
             programs: BTreeMap::new(),
             api_budgets: BTreeMap::new(),
             position: None,

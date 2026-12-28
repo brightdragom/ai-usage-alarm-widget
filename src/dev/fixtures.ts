@@ -30,12 +30,14 @@ export const devCases: [string, UsageSnapshot][] = [
 
 export const devSettings: Settings = {
   size: "medium",
+  layout: "vertical",
   theme: "system",
   alwaysOnTop: true,
   visible: true,
   pollIntervalSecs: 300,
   alertPercents: [80, 95],
   hiddenProviders: [],
+  collapsedTrends: [],
   programs: {},
   apiBudgets: {},
   position: null,
@@ -91,5 +93,6 @@ export function devSource(snapshots: UsageSnapshot[], settings: Settings = devSe
     fitWidget: async () => undefined,
     onUsageChanged: nothing,
     onSettingsChanged: nothing,
+    onPeekChanged: nothing,
   };
 }

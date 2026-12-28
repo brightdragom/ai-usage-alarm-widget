@@ -78,24 +78,30 @@ export interface HistorySeries {
 }
 
 export const SIZES = ["small", "medium", "large"] as const;
+export const LAYOUTS = ["vertical", "horizontal"] as const;
 export const THEMES = ["system", "light", "dark"] as const;
 
 export type Size = (typeof SIZES)[number];
+export type Layout = (typeof LAYOUTS)[number];
 export type Theme = (typeof THEMES)[number];
 
 export interface Settings {
   size: Size;
+  /** 도구를 쌓는 방향. */
+  layout: Layout;
   theme: Theme;
   alwaysOnTop: boolean;
   visible: boolean;
   pollIntervalSecs: number;
   alertPercents: number[];
   hiddenProviders: string[];
+  /** 위젯에서 그래프를 접어 둔 도구. */
+  collapsedTrends: string[];
   programs: Record<string, string>;
   /** 키를 등록한 API와 월 예산(달러). 예산을 정하지 않았으면 null. */
   apiBudgets: Record<string, number | null>;
   /** 셸이 관리한다. 화면에서는 읽거나 바꾸지 않는다. */
-  position: { monitor: string | null; x: number; y: number } | null;
+  position: { monitor: string | null; x: number; y: number; size: { width: number; height: number } | null } | null;
 }
 
 /** 도구를 연결하는 단계. */

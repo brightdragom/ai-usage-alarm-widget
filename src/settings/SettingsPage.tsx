@@ -1,11 +1,12 @@
 import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
 import { Connect } from "../usage/Connect";
 import { useSource } from "../usage/context";
-import { type Connection, type Reason, type Settings, SIZES, THEMES } from "../usage/contract";
+import { type Connection, LAYOUTS, type Reason, type Settings, SIZES, THEMES } from "../usage/contract";
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
 import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 
 const SIZE_TEXT = { small: "작게", medium: "보통", large: "크게" };
+const LAYOUT_TEXT = { vertical: "세로", horizontal: "가로" };
 const THEME_TEXT = { system: "시스템 설정 따르기", light: "밝게", dark: "어둡게" };
 const INTERVALS = [1, 2, 5, 10, 30];
 const ALERTS = [50, 80, 90, 95];
@@ -22,6 +23,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
       <fieldset>
         <legend>화면</legend>
         <Choice label="크기" value={settings.size} options={SIZES.map((size) => [size, SIZE_TEXT[size]])} onChange={(size) => set({ size })} />
+        <Choice label="배치" value={settings.layout} options={LAYOUTS.map((layout) => [layout, LAYOUT_TEXT[layout]])} onChange={(layout) => set({ layout })} />
         <Choice label="테마" value={settings.theme} options={THEMES.map((theme) => [theme, THEME_TEXT[theme]])} onChange={(theme) => set({ theme })} />
         <Check label="위젯 표시" checked={settings.visible} onChange={(visible) => set({ visible })} />
         <Check label="항상 다른 창 위에 표시" checked={settings.alwaysOnTop} onChange={(alwaysOnTop) => set({ alwaysOnTop })} />
@@ -77,7 +79,7 @@ function useProviderState(settings: Settings): (id: string) => ProviderState {
 
 const TOOL_HELP: Record<string, string> = {
   "claude-code": "Claude 웹, 데스크톱 앱, Claude Code가 함께 쓰는 한도입니다.",
-  codex: "Codex가 알려주는 ChatGPT 플랜의 한도입니다.",
+  codex: "ChatGPT와 Codex가 함께 쓰는 한도입니다. Instant 채팅은 포함되지 않습니다.",
   antigravity: "Google Antigravity의 한도입니다. Gemini 앱의 채팅은 포함되지 않습니다.",
 };
 /** 설치할 프로그램을 누가 만들었는지 누르기 전에 알린다. */

@@ -22,7 +22,7 @@
 | `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |
 | `set_connected` | `connected` | 바뀐 뒤의 연결 상태 |
 | `open_settings` | 없음 | 없음. 이미 열려 있으면 앞으로 가져온다 |
-| `fit_widget` | `height` | 없음. 위젯 창의 높이를 내용에 맞춘다 |
+| `fit_widget` | `width`, `height` | 없음. 위젯 창의 크기를 내용에 맞춘다. 화면 밖으로 나가지 않게 자리도 옮긴다 |
 
 ## 이벤트
 
@@ -30,6 +30,7 @@
 |---|---|---|
 | `usage-changed` | 없음 | 보여줄 값이나 상태가 달라졌을 때. 받은 쪽이 필요한 것을 다시 읽는다 |
 | `settings-changed` | `Settings` | 설정 창이나 트레이에서 설정이 바뀌었을 때 |
+| `peek-changed` | `boolean` | 최소화한 위젯(`visible`이 `false`)을 트레이 아이콘 옆에 잠깐 띄우거나 다시 숨길 때 |
 
 ## 형식
 

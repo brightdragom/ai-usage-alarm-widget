@@ -76,6 +76,7 @@ select {
 /* 위젯 */
 
 .widget {
+  --card: 288px;
   box-sizing: border-box;
   width: 320px;
   padding: 8px 16px 12px;
@@ -88,8 +89,24 @@ select {
 }
 
 .widget.small {
+  --card: 216px;
   width: 240px;
   padding-inline: 12px;
+}
+
+/* 창의 너비는 화면 쪽에서 재어 셸에 알린다. 긴 안내문이 위젯을 넓히지 않게 한다. */
+.widget.horizontal {
+  width: max-content;
+  min-width: 320px;
+}
+
+.widget.horizontal.small {
+  min-width: 240px;
+}
+
+.widget.horizontal .message {
+  width: 0;
+  min-width: 100%;
 }
 
 .toolbar {
@@ -120,6 +137,13 @@ select {
 .icon:hover {
   background: var(--track);
   color: var(--text);
+}
+
+.icon.toggle {
+  align-self: center;
+  width: 18px;
+  height: 18px;
+  margin: -2px -4px -2px -2px;
 }
 
 .icon svg {
@@ -166,6 +190,26 @@ select {
   border-top: 1px solid var(--line);
 }
 
+/* 줄마다 위와 왼쪽에 선을 긋고, 첫 줄과 첫 칸의 선은 잘라 낸다. 고른 한도의 배경은 양옆으로 6px 나온다. */
+.horizontal .cards {
+  display: grid;
+  column-gap: 33px;
+  clip-path: inset(0 -6px);
+}
+
+.horizontal .card {
+  position: relative;
+  margin-top: -1px;
+  border-top: 1px solid var(--line);
+}
+
+.horizontal .card::before {
+  position: absolute;
+  inset: 8px auto 8px -17px;
+  border-left: 1px solid var(--line);
+  content: "";
+}
+
 .card header {
   display: flex;
   gap: 6px;
@@ -173,8 +217,12 @@ select {
 }
 
 .card h2 {
+  min-width: 0;
+  overflow: hidden;
   font-size: 13px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .identity {
@@ -221,7 +269,9 @@ select {
 }
 
 .aside {
+  flex-shrink: 0;
   margin-left: auto;
+  white-space: nowrap;
 }
 
 .step {

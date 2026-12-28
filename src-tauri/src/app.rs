@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use tauri::{AppHandle, Emitter, Manager};
 use usage_core::{Config, Event, Monitor, Settings};
 
+use crate::peek::Peek;
 use crate::{commands, notify, tray, window};
 
 pub const USAGE_CHANGED: &str = "usage-changed";
@@ -49,6 +50,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         settings: Mutex::new(settings.clone()),
         monitor: OnceLock::new(),
     });
+    app.manage(Peek::default());
 
     let handle = app.handle();
     tray::create(handle)?;

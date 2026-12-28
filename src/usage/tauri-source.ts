@@ -23,7 +23,8 @@ export const tauriSource: Source = {
   connection: () => invoke("get_connection"),
   setConnected: (connected) => invoke("set_connected", { connected }),
   openSettings: () => invoke("open_settings"),
-  fitWidget: (height) => invoke("fit_widget", { height }),
+  fitWidget: (width, height) => invoke("fit_widget", { width, height }),
   onUsageChanged: (listener) => subscribe<null>("usage-changed", () => listener()),
   onSettingsChanged: (listener) => subscribe("settings-changed", listener),
+  onPeekChanged: (listener) => subscribe("peek-changed", listener),
 };
