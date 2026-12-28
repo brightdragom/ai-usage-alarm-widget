@@ -1,6 +1,6 @@
 # 설치 파일을 설치하고 가짜 CLI로 앱 전체를 돌려 본다. 새로 만든 Windows(CI)에서만 실행한다.
 # 사용자 폴더의 .claude/settings.json과 레지스트리의 자동 시작 항목을 실제로 바꾸기 때문이다.
-param([Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Previous, [Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'CI가 아닌 곳에서는 실행하지 않는다' }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -144,6 +144,14 @@ function Expand($title, $name) {
 }
 function Switch-Box($title, $name) { (Element $title $name 'CheckBox').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
 function Start-App { Start-Process $app -PassThru }
+function Stop-App {
+    $family = Family
+    Stop-Process $script:process -Force
+    Wait-For 15 '웹뷰 프로세스까지 종료' { -not ($family | Where-Object { -not $_.HasExited }) } | Out-Null
+}
+# CI는 관리자 권한이라 모든 사용자(HKLM)에 등록된다. 보통 사용자는 HKCU에 등록된다.
+$runKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
+function Autostart-Entry { 'HKLM', 'HKCU' | ForEach-Object { (Get-ItemProperty "${_}:\$runKey" -ErrorAction SilentlyContinue).PSObject.Properties } | Where-Object { "$($_.Value)" -match 'ai-usage-widget\.exe' } }
 function Settings { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
 function Family {
     $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
@@ -198,6 +206,33 @@ if (process.argv[2] === 'login') {
 @{ theme = 'light' } | ConvertTo-Json | Set-Content "$data\settings.json"
 '{"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' | Set-Content $claudeSettings
 
+Check '앞 버전을 켜 둔 채 설명서의 명령으로 업데이트' {
+    $env:AI_USAGE_WIDGET_DATA_DIR = $null
+    $stored = "$env:LOCALAPPDATA\dev.ai-usage-widget.desktop\settings.json"
+    try {
+        New-Item -ItemType Directory -Force (Split-Path $stored) | Out-Null
+        @{ theme = 'dark'; hiddenProviders = @('claude-code', 'codex', 'antigravity') } | ConvertTo-Json | Set-Content $stored
+        Start-Process $Previous '/S' -Wait
+        $before = (Get-Item $app).VersionInfo.ProductVersion
+        $old = Start-App
+        Window $widgetTitle 40 | Out-Null
+        & $Installer /S /R
+        Wait-For 90 '새 버전으로 다시 켜짐' { $old.HasExited -and (Get-Process ai-usage-widget -ErrorAction SilentlyContinue) } | Out-Null
+        Window $widgetTitle 40 | Out-Null
+        $after = (Get-Item $app).VersionInfo.ProductVersion
+        if ($after -ne (Get-Item $Installer).VersionInfo.ProductVersion) { throw "버전이 바뀌지 않음: $after" }
+        $kept = Get-Content $stored -Raw | ConvertFrom-Json
+        if ($kept.theme -ne 'dark' -or $kept.hiddenProviders.Count -ne 3) { throw '설정이 남지 않음' }
+        "$before -> $after"
+    }
+    finally {
+        $env:AI_USAGE_WIDGET_DATA_DIR = $data
+        Get-Process ai-usage-widget -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep 3
+        & "$installed\uninstall.exe" /S
+        Wait-For 30 '설치 폴더 삭제' { -not (Test-Path $app) } | Out-Null
+    }
+}
 Check '설치' {
     $setup = Start-Process $Installer '/S' -Wait -PassThru
     if ($setup.ExitCode -ne 0) { throw "종료 코드 $($setup.ExitCode)" }
@@ -290,13 +325,20 @@ Check '설정에서 로그인하면 값이 나오고 브라우저는 남음' {
     Stop-Process $browser -Force
 }
 Check '자동 시작 등록과 해제' {
-    # CI는 관리자 권한이라 모든 사용자(HKLM)에 등록된다. 보통 사용자는 HKCU에 등록된다.
-    $run = { 'HKLM', 'HKCU' | ForEach-Object { (Get-ItemProperty "${_}:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).PSObject.Properties } | Where-Object { "$($_.Value)" -match 'ai-usage-widget\.exe' } }
     Switch-Box $settingsTitle '로그인할 때 자동으로 시작'
-    $entry = Wait-For 5 '레지스트리 등록' $run
+    $entry = Wait-For 5 '레지스트리 등록' { Autostart-Entry }
     Switch-Box $settingsTitle '로그인할 때 자동으로 시작'
-    Wait-For 5 '레지스트리 해제' { -not (& $run) } | Out-Null
+    Wait-For 5 '레지스트리 해제' { -not (Autostart-Entry) } | Out-Null
     "$($entry.Name) = $($entry.Value)"
+}
+Check '도구의 순서를 바꾸면 위젯에 바로 반영' {
+    $first = { $text = Text $widgetTitle; if ($text.IndexOf('ChatGPT · Codex') -lt $text.IndexOf('Claude Code')) { 'codex' } else { 'claude-code' } }
+    if ((& $first) -ne 'claude-code') { throw '처음 순서가 다름' }
+    Press $settingsTitle 'ChatGPT · Codex 위로'
+    Wait-For 5 'Codex가 먼저 나옴' { (& $first) -eq 'codex' } | Out-Null
+    if ((Settings).providerOrder[0] -ne 'codex') { throw '순서가 저장되지 않음' }
+    Press $settingsTitle 'Claude Code 위로'
+    Wait-For 5 '되돌림' { (& $first) -eq 'claude-code' } | Out-Null
 }
 Check 'API 키를 자격 증명 관리자에만 저장하고 지움' {
     $key = 'not-a-real-key-2f9c'
@@ -365,15 +407,41 @@ Check '닫으면 숨고, 다시 실행하면 나타남' {
     Window $widgetTitle | Out-Null
 }
 Check '다시 켜도 옮긴 자리' {
-    $family = Family
-    Stop-Process $script:process -Force
-    Wait-For 15 '웹뷰 프로세스까지 종료' { -not ($family | Where-Object { -not $_.HasExited }) } | Out-Null
+    Stop-App
     $script:process = Start-App
     $window = Window $widgetTitle 30
     Start-Sleep 3
     $rect = [Win]::Rect($window)
     if ($rect.L -ne $moved.L -or $rect.T -ne $moved.T) { throw "$($moved.L),$($moved.T) 대신 $($rect.L),$($rect.T)" }
     "$($rect.L),$($rect.T)"
+}
+Check '이전 버전을 제거하고 설치해도 자동 시작이 유지됨' {
+    $label = '로그인할 때 자동으로 시작'
+    Press $widgetTitle '설정'
+    Switch-Box $settingsTitle $label
+    $entry = Wait-For 5 '레지스트리 등록' { Autostart-Entry }
+    # 관리자 권한이 없는 보통 사용자의 등록으로 바꾼다. 제거 프로그램은 이것만 지운다.
+    Set-ItemProperty "HKCU:\$runKey" $entry.Name $entry.Value
+    Remove-ItemProperty "HKLM:\$runKey" $entry.Name
+    Stop-App
+    # 설치 프로그램이 "설치하기 전에 제거하기"를 골랐을 때 하는 일이다.
+    Start-Process "$installed\uninstall.exe" "/S _?=$installed" -Wait
+    if (Test-Path $app) { throw '제거되지 않음' }
+    if (Autostart-Entry) { throw '제거해도 등록이 남아 있어 되살리는지 볼 수 없음' }
+    Start-Process $Installer '/S' -Wait
+    $script:process = Start-App
+    Window $widgetTitle 40 | Out-Null
+    Wait-For 10 '등록을 되살림' { Autostart-Entry } | Out-Null
+
+    # 사용자가 끈 것은 되살리지 않는다.
+    Press $widgetTitle '설정'
+    Switch-Box $settingsTitle $label
+    Wait-For 5 '레지스트리 해제' { -not (Autostart-Entry) } | Out-Null
+    Stop-App
+    $script:process = Start-App
+    Window $widgetTitle 40 | Out-Null
+    Start-Sleep 2
+    if (Autostart-Entry) { throw '끈 자동 시작을 되살림' }
 }
 Check '크기가 여러 번 바뀐 뒤의 모서리' {
     foreach ($size in '크게', '작게', '보통') {

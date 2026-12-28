@@ -18,7 +18,7 @@
 | `cancel_connect_tool` | `provider` | 없음. 취소하면 `connect_tool`은 오류 없이 끝난다 |
 | `get_connecting` | 없음 | 연결하는 중인 도구만 담은 `{ [provider]: "checking" \| "installing" \| "signing_in" }`. 단계가 바뀌면 `usage-changed`로 알린다 |
 | `get_autostart` | 없음 | `boolean` |
-| `set_autostart` | `enabled` | 바뀐 뒤의 `boolean` |
+| `set_autostart` | `enabled` | 바뀐 뒤의 `boolean`. 설정의 `autostart`에도 남겨, 설치 프로그램이 등록을 지우면 되살린다 |
 | `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |
 | `set_connected` | `connected` | 바뀐 뒤의 연결 상태 |
 | `open_settings` | 없음 | 없음. 이미 열려 있으면 앞으로 가져온다 |

@@ -47,6 +47,8 @@ impl Tracker {
 
     pub fn apply(&mut self, settings: &Settings, now: i64) {
         self.schedule.set_interval(settings.poll_interval_secs, now);
+        self.entries
+            .sort_by_key(|entry| rank(entry.provider, &settings.provider_order));
         self.enabled = Provider::ALL
             .into_iter()
             .filter(|provider| {
@@ -82,6 +84,10 @@ impl Tracker {
     }
 
     pub fn finished(&mut self, provider: Provider, result: UsageSnapshot, now: i64) {
+        let last = self.entries.iter().find(|e| e.provider == provider);
+        if last.is_some_and(|last| is_rising(last.polled.as_ref(), &result)) {
+            self.schedule.rose(provider, now);
+        }
         let windows = result.windows.iter().filter(|window| !window.disabled);
         let next_reset = windows.filter_map(|window| window.resets_at).min();
         let usable = self
@@ -132,6 +138,23 @@ impl Tracker {
             eprintln!("이력을 저장하지 못함: {error}");
         }
     }
+}
+
+/// 화면에 놓을 자리. 사용자가 순서를 정하지 않은 도구는 정한 도구 뒤에 기본 순서로 놓는다.
+fn rank(provider: Provider, order: &[String]) -> (usize, Option<usize>) {
+    let chosen = order.iter().position(|id| id == provider.id());
+    let default = Provider::ALL.iter().position(|other| *other == provider);
+    (chosen.unwrap_or(order.len()), default)
+}
+
+/// 지난번 조회보다 사용률이 오른 한도가 있는지.
+fn is_rising(last: Option<&UsageSnapshot>, new: &UsageSnapshot) -> bool {
+    let last = last.map(|last| last.windows.as_slice()).unwrap_or_default();
+    new.windows.iter().any(|new| {
+        last.iter().any(|old| {
+            old.id == new.id && old.used_percent.is_some() && new.used_percent > old.used_percent
+        })
+    })
 }
 
 /// 조회에 실패하면 마지막으로 읽은 값을 유지하고 실패했다는 사실만 표시한다.
@@ -252,6 +275,58 @@ mod tests {
             History::in_memory().unwrap(),
             &Settings::default(),
         )
+    }
+
+    #[test]
+    fn usage_that_went_up_since_the_last_poll_is_followed_closely() {
+        let last = polled(T, &[("five_hour", 20.0), ("seven_day", 50.0)]);
+        let new = |five, week| polled(T + 300, &[("five_hour", five), ("seven_day", week)]);
+        assert!(is_rising(Some(&last), &new(21.0, 50.0)));
+        assert!(!is_rising(Some(&last), &new(20.0, 50.0)));
+        assert!(!is_rising(Some(&last), &new(0.0, 50.0))); // 리셋
+        assert!(!is_rising(None, &new(20.0, 50.0))); // 처음 읽은 값
+        let mut unknown = last.clone();
+        unknown.windows[0].used_percent = None;
+        assert!(!is_rising(Some(&unknown), &new(20.0, 50.0)));
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut tracker = tracker(&dir);
+        let mut polls = Vec::new();
+        for now in T..=T + 1500 {
+            if tracker.schedule.start(now).contains(&CLAUDE) {
+                polls.push(now - T);
+                let used = if now < T + 300 { 20.0 } else { 21.0 };
+                tracker.finished(CLAUDE, polled(now, &[("five_hour", used)]), now);
+            }
+        }
+        assert_eq!(polls, [0, 300, 360, 420, 480, 540, 600, 900, 1200, 1500]);
+    }
+
+    #[test]
+    fn tools_are_shown_in_the_chosen_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tracker = tracker(&dir);
+        for provider in Provider::ALL {
+            let failed = UsageSnapshot::failed(provider, Source::Cli, Reason::NotInstalled);
+            tracker.finished(provider, failed, T);
+        }
+        let mut shown = |order: &[&str]| {
+            let settings = Settings {
+                provider_order: order.iter().map(ToString::to_string).collect(),
+                ..Settings::default()
+            };
+            tracker.apply(&settings, T);
+            tracker.advance(T);
+            let ids = tracker.shown().iter().map(|s| s.provider.clone());
+            ids.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(shown(&[]), "claude-code codex antigravity");
+        assert_eq!(shown(&["antigravity"]), "antigravity claude-code codex");
+        assert_eq!(
+            shown(&["codex", "gone", "antigravity"]),
+            "codex antigravity claude-code"
+        );
+        assert_eq!(shown(&[]), "claude-code codex antigravity");
     }
 
     #[test]

@@ -8,6 +8,8 @@ pub const MIN_INTERVAL_SECS: i64 = 60;
 /// 비용 API의 집계는 몇 시간에 한 번 갱신된다.
 const API_INTERVAL_SECS: i64 = 60 * 60;
 const MAX_BACKOFF_SECS: i64 = 60 * 60;
+/// 사용률이 오르는 동안에는 이만큼 자주 조회한다. 그래도 `MIN_INTERVAL_SECS`보다 자주 하지는 않는다.
+const BUSY_FACTOR: i64 = 5;
 
 /// 도구가 새 기간을 반영할 때까지 잠깐 기다린다.
 const RESET_GRACE_SECS: i64 = 5;
@@ -23,6 +25,8 @@ struct Entry {
     outdated: bool,
     due_at: i64,
     failures: u32,
+    /// 사용률이 올라 이때까지는 쓰는 중으로 본다.
+    busy_until: i64,
 }
 
 /// 벽시계 기준으로 동작한다. 절전에서 깨어나면 밀린 횟수와 관계없이 한 번만 조회한다.
@@ -43,6 +47,7 @@ impl Schedule {
                 outdated: false,
                 due_at: 0,
                 failures: 0,
+                busy_until: 0,
             })
             .to_vec();
         Self {
@@ -110,6 +115,14 @@ impl Schedule {
             .any(|e| e.provider == provider && e.enabled && (e.running || e.due_at == 0))
     }
 
+    /// 사용률이 올랐다. 원래 간격만큼 지나도록 다시 오르지 않을 때까지 더 자주 조회한다.
+    pub fn rose(&mut self, provider: Provider, now: i64) {
+        let interval = interval_for(provider, self.interval);
+        for entry in self.entries.iter_mut().filter(|e| e.provider == provider) {
+            entry.busy_until = now + interval;
+        }
+    }
+
     /// 조회 결과에 따라 다음 시각을 정한다. 오류가 이어지면 간격을 두 배씩 늘리고,
     /// 그 전에 한도가 리셋되면(`resets_at`) 새 기간의 값을 바로 읽는다.
     /// 조회하는 동안 `restart`가 불렸으면 `false`. 그 결과는 쓰면 안 된다.
@@ -133,7 +146,12 @@ impl Schedule {
                 0
             };
             let factor = 1_i64 << entry.failures.min(10);
-            let regular = now + (interval * factor).min(MAX_BACKOFF_SECS.max(interval));
+            let wait = if entry.failures == 0 && now < entry.busy_until && !provider.is_api() {
+                (interval / BUSY_FACTOR).max(MIN_INTERVAL_SECS)
+            } else {
+                (interval * factor).min(MAX_BACKOFF_SECS.max(interval))
+            };
+            let regular = now + wait;
             let after_reset = resets_at
                 .filter(|resets_at| *resets_at > now)
                 .map(|resets_at| (resets_at + RESET_GRACE_SECS).max(now + MIN_INTERVAL_SECS));
@@ -183,6 +201,28 @@ mod tests {
         let mut schedule = started(60);
         schedule.make_due();
         assert_eq!(wait(&mut schedule, T), -1);
+    }
+
+    #[test]
+    fn rising_usage_is_polled_more_often_until_it_settles() {
+        for (interval, busy) in [(60, 60), (120, 60), (300, 60), (1800, 360)] {
+            let mut schedule = started(interval);
+            schedule.rose(CLAUDE, T);
+            let mut now = T;
+            while now < T + interval {
+                schedule.finished(CLAUDE, Status::Ok, None, now);
+                assert_eq!(wait(&mut schedule, now), busy, "{interval}");
+                now += busy;
+            }
+            schedule.finished(CLAUDE, Status::Ok, None, now);
+            assert_eq!(wait(&mut schedule, now), interval);
+        }
+
+        // 조회가 실패하면 쓰는 중이어도 간격을 늘린다.
+        let mut schedule = started(300);
+        schedule.rose(CLAUDE, T);
+        schedule.finished(CLAUDE, Status::Error, None, T);
+        assert_eq!(wait(&mut schedule, T), 600);
     }
 
     #[test]

@@ -80,11 +80,52 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 | ChatGPT · Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
 | Antigravity (1.5.22 이상) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy login` |
 
+## 터미널로 설치하고 쓰기
+
+설치 파일을 직접 여는 대신 명령으로 할 수 있습니다. 저장소가 비공개라서 [GitHub CLI](https://cli.github.com)가 필요합니다. 처음 한 번은 `gh auth login`으로 저장소를 볼 수 있는 계정에 로그인하세요.
+
+### Windows (PowerShell)
+
+```powershell
+gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -D $env:TEMP --clobber
+& "$env:TEMP\AI-Usage-Widget-Windows.exe" /S /R
+```
+
+`/S`는 묻지 않고 설치하고, `/R`은 설치한 뒤 위젯을 켭니다. 새 버전으로 업데이트할 때도 같은 명령을 씁니다. 켜져 있던 위젯은 알아서 끄고 다시 켭니다.
+
+| 할 일 | 명령 |
+|---|---|
+| 열기 | `& "$env:LOCALAPPDATA\AI Usage Widget\ai-usage-widget.exe"` |
+| 종료 | `Stop-Process -Name ai-usage-widget` |
+| 버전 확인 | `& "$env:LOCALAPPDATA\AI Usage Widget\usage-bridge.exe" --version` |
+| 제거 | `& "$env:LOCALAPPDATA\AI Usage Widget\uninstall.exe" /S` |
+
+### macOS (Apple Silicon)
+
+```bash
+gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -D /tmp --clobber
+hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget-macOS.dmg
+ditto "/Volumes/AI Usage Widget/AI Usage Widget.app" "/Applications/AI Usage Widget.app"
+hdiutil detach -quiet "/Volumes/AI Usage Widget"
+open -a "AI Usage Widget"
+```
+
+새 버전으로 업데이트할 때는 위젯을 먼저 종료하고 같은 명령을 씁니다.
+
+| 할 일 | 명령 |
+|---|---|
+| 열기 | `open -a "AI Usage Widget"` |
+| 종료 | `pkill ai-usage-widget` |
+| 버전 확인 | `"/Applications/AI Usage Widget.app/Contents/MacOS/usage-bridge" --version` |
+
+제거하기 전에 할 일과 macOS에서 제거하는 방법은 [제거](#제거)에 있습니다. 도구에 로그인하는 명령은 [터미널에서 직접 설치하기](#터미널에서-직접-설치하기)에 있고, 터미널의 Claude Code가 응답할 때마다 값을 받으려면 [고급 설정](usage.md#고급-터미널에서-더-빠르게-갱신)을 켭니다.
+
 ## 업데이트
 
 자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 [다운로드 페이지](https://github.com/brightdragom/ai-usage-widget/releases/latest)에서 새 설치 파일을 받아 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다. 설정 화면 오른쪽 위에서 바뀐 버전을 확인할 수 있습니다.
 
-Windows에서 이전 버전을 제거할지 물으면 **Do not uninstall**(제거하지 않기)을 고릅니다. 처음에는 제거하는 쪽이 골라져 있는데, 그대로 두면 **로그인할 때 자동으로 시작**이 꺼집니다. 제거하는 쪽을 골랐다면 **Delete the application data**는 체크하지 마세요. 설정과 이력까지 지워집니다.
+Windows에서 이전 버전을 제거할지 물으면 **Do not uninstall**(제거하지 않기)을 고릅니다. 제거하는 쪽을 골랐다면 **Delete the application data**는 체크하지 마세요. 설정과 이력까지 지워집니다.
+0.2.0에서 업데이트하면서 제거하는 쪽을 고르면 **로그인할 때 자동으로 시작**이 꺼지므로 설정에서 다시 켜세요. 0.3.0부터는 어느 쪽을 골라도 유지됩니다.
 
 ## 제거
 

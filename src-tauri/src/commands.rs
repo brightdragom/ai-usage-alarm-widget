@@ -4,14 +4,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_autostart::ManagerExt;
 use usage_core::{
     ApiKey, ConnectStep, Connection, HistorySeries, Provider, Settings, StatuslineConnector,
     UsageSnapshot, secret,
 };
 
 use crate::app::{self, App};
-use crate::window;
+use crate::{autostart, window};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -63,6 +62,8 @@ pub fn update_settings(app: AppHandle, settings: Settings) -> Settings {
         *current = Settings {
             position,
             api_budgets,
+            // 자동 시작은 `set_autostart`가 관리한다.
+            autostart: current.autostart,
             ..settings
         };
     })
@@ -139,18 +140,12 @@ pub fn get_connecting(app: State<'_, App>) -> BTreeMap<&'static str, ConnectStep
 
 #[tauri::command(async)]
 pub fn get_autostart(app: AppHandle) -> Result<bool> {
-    app.autolaunch().is_enabled().map_err(text)
+    autostart::is_enabled(&app).map_err(text)
 }
 
 #[tauri::command(async)]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool> {
-    let autostart = app.autolaunch();
-    if enabled {
-        autostart.enable().map_err(text)?;
-    } else {
-        autostart.disable().map_err(text)?;
-    }
-    autostart.is_enabled().map_err(text)
+    autostart::set(&app, enabled).map_err(text)
 }
 
 pub fn connector() -> Result<StatuslineConnector> {

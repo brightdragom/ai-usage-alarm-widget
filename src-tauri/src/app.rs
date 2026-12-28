@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use usage_core::{Config, Event, Monitor, Settings};
 
 use crate::peek::Peek;
-use crate::{commands, notify, tray, window};
+use crate::{autostart, commands, notify, tray, window};
 
 pub const USAGE_CHANGED: &str = "usage-changed";
 pub const SETTINGS_CHANGED: &str = "settings-changed";
@@ -41,16 +41,24 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
     let config = Config::from_env()?;
-    let settings = Settings::load(&config.data_dir).unwrap_or_else(|error| {
+    let mut settings = Settings::load(&config.data_dir).unwrap_or_else(|error| {
         eprintln!("설정을 읽지 못해 기본값으로 시작함: {error}");
         Settings::default()
     });
+    let was_enabled = settings.autostart;
+    match autostart::restore(app.handle(), was_enabled) {
+        Ok(enabled) => settings.autostart = enabled,
+        Err(error) => eprintln!("자동 시작을 확인하지 못함: {error}"),
+    }
     app.manage(App {
         data_dir: config.data_dir.clone(),
         settings: Mutex::new(settings.clone()),
         monitor: OnceLock::new(),
     });
     app.manage(Peek::default());
+    if settings.autostart != was_enabled {
+        app.state::<App>().save_settings();
+    }
 
     let handle = app.handle();
     tray::create(handle)?;

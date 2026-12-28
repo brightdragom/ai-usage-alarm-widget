@@ -10,7 +10,7 @@ Windows와 macOS에서 동작합니다.
 - 지금 얼마나 썼고 얼마나 남았는지, 언제 리셋되는지 봅니다.
 - 추이 그래프로 이 속도면 리셋 전에 바닥날지 미리 압니다.
 - 80%, 95%를 넘으면 알려줍니다. 비율은 바꿀 수 있습니다. 다 쓴 한도가 다시 채워져도 알려줍니다.
-- 세로나 가로로 놓고, 그래프는 도구마다 접을 수 있습니다.
+- 세로나 가로로 놓고, 도구의 순서를 바꾸고, 그래프는 도구마다 접을 수 있습니다.
 - 항상 다른 창 위에 띄우거나, 최소화해 두고 트레이(메뉴 막대) 아이콘에 마우스를 올릴 때만 볼 수 있습니다.
 
 ## 무엇을 보여주나
@@ -26,13 +26,41 @@ Claude는 웹과 데스크톱 앱에서 쓴 것까지, ChatGPT는 Codex와 함�
 
 ## 시작하기
 
+### 설치 파일로 설치하기
+
 1. **[다운로드 페이지](https://github.com/brightdragom/ai-usage-widget/releases/latest)**에서 설치 파일을 받아 [설치합니다](docs/install.md).
 2. 위젯을 엽니다. 이미 쓰고 있는 도구는 스스로 찾아 표시합니다.
 3. 처음이면 위젯에서 도구 옆의 **로그인**이나 **설치하고 로그인**을 누릅니다. 터미널은 쓰지 않아도 됩니다.
 
+### 터미널로 설치하기
+
+터미널이 편하면 명령으로 설치하고 업데이트할 수 있습니다. 저장소가 비공개라서 [GitHub CLI](https://cli.github.com)가 필요합니다. 처음 한 번은 `gh auth login`으로 저장소를 볼 수 있는 계정에 로그인하세요.
+
+Windows (PowerShell)
+
+```powershell
+gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -D $env:TEMP --clobber
+& "$env:TEMP\AI-Usage-Widget-Windows.exe" /S /R
+```
+
+macOS (Apple Silicon)
+
+```bash
+gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -D /tmp --clobber
+hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget-macOS.dmg
+ditto "/Volumes/AI Usage Widget/AI Usage Widget.app" "/Applications/AI Usage Widget.app"
+hdiutil detach -quiet "/Volumes/AI Usage Widget"
+open -a "AI Usage Widget"
+```
+
+잠시 뒤 위젯이 나타납니다. 이미 쓰고 있는 Claude Code, Codex, Antigravity CLI는 스스로 찾습니다. 로그인하지 않은 도구는 `claude auth login`, `codex login`, `agy login`으로 로그인하면 됩니다.
+업데이트, 종료, 제거하는 명령은 [터미널로 설치하고 쓰기](docs/install.md#터미널로-설치하고-쓰기)에 있습니다.
+
+### 더 알아보기
+
 자세한 내용은 문서에 있습니다.
 
-- **[설치](docs/install.md)**: 보안 경고, 도구 연결, 업데이트, 제거
+- **[설치](docs/install.md)**: 보안 경고, 도구 연결, 터미널 명령, 업데이트, 제거
 - **[사용 설명서](docs/usage.md)**: 화면 읽는 법, 설정, API 지출, 문제 해결
 
 ## 개인정보와 안전
@@ -44,7 +72,7 @@ Claude는 웹과 데스크톱 앱에서 쓴 것까지, ChatGPT는 Codex와 함�
 
 ## 어디까지 확인했나
 
-버전 0.2.0이고 아직 정식 배포 전입니다. 2026-12-28 기준입니다.
+버전 0.3.0이고 아직 정식 배포 전입니다. 2026-12-28 기준입니다.
 
 | | 상태 |
 |---|---|

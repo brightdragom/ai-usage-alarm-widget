@@ -571,6 +571,19 @@ button.window[aria-pressed="true"] {
   white-space: nowrap;
 }
 
+.settings .move {
+  padding: 3px 7px;
+  font-size: 10px;
+}
+
+.settings .move:disabled {
+  opacity: 0.35;
+}
+
+.settings .group:has(> .move) {
+  gap: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fill {
     transition: none;

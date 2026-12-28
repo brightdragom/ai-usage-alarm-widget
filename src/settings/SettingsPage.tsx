@@ -41,6 +41,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
           options={INTERVALS.map((minutes) => [String(minutes), `${minutes}분`])}
           onChange={(minutes) => set({ pollIntervalSecs: Number(minutes) * 60 })}
         />
+        <p>사용률이 오르는 동안에는 더 자주 조회합니다.</p>
         <div className="field">
           <span>사용률 알림</span>
           <span className="group">
@@ -89,6 +90,9 @@ const TOOL_HELP: Record<string, string> = {
 /** 설치할 프로그램을 누가 만들었는지 누르기 전에 알린다. */
 const TOOL_MAKER: Record<string, string> = { "claude-code": "Anthropic", codex: "OpenAI", antigravity: "Google" };
 
+/** 위젯에 나오는 순서. 사용자가 정하지 않은 도구는 정한 도구 뒤에 기본 순서로 온다. */
+const inOrder = (order: string[]) => [...order.filter((id) => TOOL_IDS.includes(id)), ...TOOL_IDS.filter((id) => !order.includes(id))];
+
 function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<Settings>) => void }) {
   const state = useProviderState(settings);
   const connecting = useLive(loadConnecting);
@@ -97,17 +101,25 @@ function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<S
     const { [id]: _previous, ...others } = settings.programs;
     set({ programs: path === "" ? others : { ...others, [id]: path } });
   };
+  const ids = inOrder(settings.providerOrder);
+  const move = (id: string, to: number) => set({ providerOrder: ids.filter((other) => other !== id).toSpliced(to, 0, id) });
 
   return (
     <fieldset>
       <legend>도구</legend>
-      {TOOL_IDS.map((id) => (
+      {ids.map((id, index) => (
         <div key={id} className="tool">
-          <Check
-            label={providerName(id)}
-            checked={!settings.hiddenProviders.includes(id)}
-            onChange={(on) => set({ hiddenProviders: toggle(settings.hiddenProviders, id, !on) })}
-          />
+          <div className="field">
+            <Check
+              label={providerName(id)}
+              checked={!settings.hiddenProviders.includes(id)}
+              onChange={(on) => set({ hiddenProviders: toggle(settings.hiddenProviders, id, !on) })}
+            />
+            <span className="group">
+              <Move label={`${providerName(id)} 위로`} text="▲" disabled={index === 0} onClick={() => move(id, index - 1)} />
+              <Move label={`${providerName(id)} 아래로`} text="▼" disabled={index === ids.length - 1} onClick={() => move(id, index + 1)} />
+            </span>
+          </div>
           <span className="state">{TOOL_HELP[id]}</span>
           <Connect id={id} {...state(id)} step={steps[id]}>
             {state(id).reason === "not_installed" && (
@@ -134,6 +146,25 @@ function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<S
         </div>
       ))}
     </fieldset>
+  );
+}
+
+function Move({ label, text, disabled, onClick }: { label: string; text: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="move"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={({ currentTarget }) => {
+        onClick();
+        // 자리를 옮긴 요소는 포커스를 잃는다. 키보드로 이어서 누를 수 있게 돌려준다.
+        requestAnimationFrame(() => currentTarget.focus());
+      }}
+    >
+      {text}
+    </button>
   );
 }
 

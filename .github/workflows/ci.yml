@@ -57,15 +57,24 @@ jobs:
             target/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14
-      - name: 설치하고 실행
+      - name: 사용자가 쓰고 있는 버전 받기
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/windows-smoke.ps1 -Installer (Get-ChildItem target/release/bundle/nsis/*.exe)[0].FullName -Out shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download -p "*Windows.exe" -D previous
+      - name: Windows에 설치하고 실행
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows-smoke.ps1 -Previous (Get-ChildItem previous/*.exe)[0].FullName -Installer (Get-ChildItem target/release/bundle/nsis/*.exe)[0].FullName -Out shots
+      - name: macOS에 설치하고 실행
+        if: runner.os == 'macOS'
+        run: scripts/macos-smoke.sh target/release/bundle/dmg/*.dmg shots
       - name: 스크린샷 업로드
-        if: always() && runner.os == 'Windows'
+        if: always() && runner.os != 'Linux'
         uses: actions/upload-artifact@v7
         with:
-          name: windows-smoke
+          name: ${{ runner.os == 'Windows' && 'windows' || 'macos' }}-smoke
           path: shots
           if-no-files-found: ignore
           retention-days: 14

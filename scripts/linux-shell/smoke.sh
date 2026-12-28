@@ -11,6 +11,7 @@ pid=
 monitor=
 trap 'kill $pid $monitor 2>/dev/null || true; rm -rf "$work"' EXIT
 
+rm -f "${out:?}/failed.png" # 지난번에 실패한 그림
 fail() { echo "실패: $1" >&2; import -window root "$out/failed.png" || true; exit 1; }
 # 조건이 참이 될 때까지 최대 $1초 기다린다.
 wait_for() { local n=$(($1 * 5)); shift; until "$@" >/dev/null 2>&1; do n=$((n - 1)); [ $n -gt 0 ] || return 1; sleep 0.2; done; }
@@ -76,11 +77,18 @@ wait_for 15 window "AI Usage Widget 설정" || fail "설정 창이 열리지 않
 sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
 
-# Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
-xdotool mousemove 46 686 click 1
+# Codex를 맨 위로 올린다.
+xdotool mousemove 397 650 click 1
+ordered() { tr -d ' \n' < "$AI_USAGE_WIDGET_DATA_DIR/settings.json" | grep -q '"providerOrder":\["codex","claude-code"'; }
+wait_for 5 ordered || fail "순서가 바뀌지 않음 (settings.png에서 화살표의 위치가 바뀌었는지 확인)"
+sleep 1
+
+# 맨 위로 온 Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
+xdotool mousemove 46 584 click 1
 sleep 1.5
 import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
 wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
+import -window "$(window "AI Usage Widget")" "$out/ordered.png"
 
 hidden() { ! window "AI Usage Widget"; }
 # 설정 창의 "위젯 표시"를 끈다. 창 관리자가 없어 설정 창은 화면의 왼쪽 위에 뜬다.

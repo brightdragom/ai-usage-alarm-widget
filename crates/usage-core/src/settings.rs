@@ -20,12 +20,16 @@ pub struct Settings {
     pub theme: Theme,
     pub always_on_top: bool,
     pub visible: bool,
+    /// 로그인할 때 자동으로 시작하도록 켰는지. 등록은 운영체제에 있고, 지워진 등록을 되살릴 때만 쓴다.
+    pub autostart: bool,
     pub poll_interval_secs: i64,
     /// 이 사용률(%)을 넘으면 알린다. 비어 있으면 알리지 않는다.
     pub alert_percents: Vec<u32>,
     /// 다 쓴 한도가 다시 채워지면 알린다.
     pub refill_alerts: bool,
     pub hidden_providers: Vec<String>,
+    /// 사용자가 정한 도구의 순서. 여기에 없는 도구는 그 뒤에 기본 순서로 놓는다.
+    pub provider_order: Vec<String>,
     /// 위젯에서 그래프를 접어 둔 도구.
     pub collapsed_trends: Vec<String>,
     /// 자동으로 찾지 못할 때 사용자가 지정한 실행 파일.
@@ -67,10 +71,12 @@ impl Default for Settings {
             theme: Theme::System,
             always_on_top: true,
             visible: true,
+            autostart: false,
             poll_interval_secs: DEFAULT_INTERVAL_SECS,
             alert_percents: vec![80, 95],
             refill_alerts: true,
             hidden_providers: Vec::new(),
+            provider_order: Vec::new(),
             collapsed_trends: Vec::new(),
             programs: BTreeMap::new(),
             api_budgets: BTreeMap::new(),

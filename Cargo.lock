@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ai-usage-widget"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tauri",
@@ -45,6 +45,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "usage-core",
+ "windows-registry",
 ]
 
 [[package]]
@@ -4342,7 +4343,7 @@ dependencies = [
 
 [[package]]
 name = "usage-bridge"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -4351,7 +4352,7 @@ dependencies = [
 
 [[package]]
 name = "usage-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs 7.0.0",
  "jiff",

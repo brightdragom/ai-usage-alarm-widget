@@ -75,6 +75,8 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 
 - Tauri 앱은 대상 OS에서 빌드한다. GitHub Actions의 windows와 macos 러너를 쓴다.
 - Windows에서는 빌드한 설치 파일을 `scripts/windows-smoke.ps1`로 설치하고 실행해 본다. 스크린샷은 `windows-smoke` 아티팩트에 있다. 사용자 설정과 레지스트리를 바꾸므로 CI에서만 실행된다.
+- macOS에서는 `scripts/macos-smoke.sh`가 설명서의 터미널 명령으로 설치하고, 위젯이 뜨는지와 도구를 조회하는지만 본다. 설정 창과 메뉴 막대는 누르지 않는다. 스크린샷은 `macos-smoke` 아티팩트에 있다.
+- `docs/install.md`의 터미널 명령을 바꾸면 두 스크립트도 함께 고친다.
 - `usage-core`와 `usage-bridge` 테스트는 세 OS 모두에서 돌린다. 경로와 프로세스 처리가 OS마다 다르기 때문이다.
 - 서명 키는 저장소 비밀 값으로만 전달한다.
 

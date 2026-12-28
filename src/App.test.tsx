@@ -247,7 +247,7 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(install.textContent).toBe("설치하고 로그인");
   expect(screen.getByText(/Anthropic의 공식 프로그램을 내려받아/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }).textContent).toBe("로그인");
-  expect(screen.queryByRole("button", { name: /^Antigravity/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Antigravity (?!위로|아래로)/ })).toBeNull();
 
   fireEvent.click(install);
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
@@ -271,6 +271,23 @@ test("설정에서 버전을 확인하고 한도 회복 알림을 끈다", async
   expect(await screen.findByText("버전 1.2.3")).toBeTruthy();
   fireEvent.click(screen.getByLabelText("다 쓴 한도가 다시 채워지면 알림"));
   expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, refillAlerts: false });
+});
+
+const buttonNamed = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const orderedTools = () => screen.getAllByRole("button", { name: / 위로$/ }).map((up) => up.getAttribute("aria-label")?.replace(" 위로", ""));
+
+test("도구의 순서를 바꾼다", async () => {
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([], { providerOrder: ["antigravity"] }, { updateSettings }, "settings");
+  await screen.findByText("도구");
+  expect(orderedTools()).toEqual(["Antigravity", "Claude Code", "ChatGPT · Codex"]);
+  expect(buttonNamed("Antigravity 위로").disabled).toBe(true);
+  expect(buttonNamed("ChatGPT · Codex 아래로").disabled).toBe(true);
+
+  fireEvent.click(buttonNamed("Antigravity 아래로"));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, providerOrder: ["claude-code", "antigravity", "codex"] });
+  expect(orderedTools()).toEqual(["Claude Code", "Antigravity", "ChatGPT · Codex"]);
+  await waitFor(() => expect(document.activeElement).toBe(buttonNamed("Antigravity 아래로")));
 });
 
 const advanced = async () => (await screen.findByText("고급")).closest("details") as HTMLDetailsElement;

@@ -92,11 +92,15 @@ export interface Settings {
   theme: Theme;
   alwaysOnTop: boolean;
   visible: boolean;
+  /** 앱이 관리한다. 화면은 `Source.autostart()`를 쓴다. */
+  autostart: boolean;
   pollIntervalSecs: number;
   alertPercents: number[];
   /** 다 쓴 한도가 다시 채워지면 알린다. */
   refillAlerts: boolean;
   hiddenProviders: string[];
+  /** 사용자가 정한 도구의 순서. 여기에 없는 도구는 그 뒤에 기본 순서로 놓는다. */
+  providerOrder: string[];
   /** 위젯에서 그래프를 접어 둔 도구. */
   collapsedTrends: string[];
   programs: Record<string, string>;
