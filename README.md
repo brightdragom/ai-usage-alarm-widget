@@ -47,8 +47,8 @@ Claude는 웹과 데스크톱 앱에서 쓴 것까지 [한 한도](docs/install.
 
 | | 상태 |
 |---|---|
-| Windows | GitHub의 Windows Server 2025에서 설치, 표시, 이동, 설정, 제거를 자동으로 시험합니다. 개인 PC의 Windows 10과 11에서는 아직 확인하지 않았습니다 |
-| macOS | Apple Silicon용 설치 파일이 만들어지는 것까지 확인했습니다. 실제 Mac에서는 아직 실행해 보지 않았습니다 |
+| Windows | GitHub의 Windows Server 2025에서 설치, 표시, 이동, 설정, 도구 설치와 로그인 창 열기, 제거를 자동으로 시험합니다. 개인 PC의 Windows 10과 11에서는 아직 확인하지 않았습니다 |
+| macOS | Apple Silicon용 설치 파일이 만들어지는 것과, 공식 설치 프로그램으로 설치한 도구를 찾는 것까지 확인했습니다. 실제 Mac에서는 아직 실행해 보지 않았습니다 |
 | Claude Code | 실제 계정의 `/usage` 화면과 값이 일치하는 것을 확인했습니다 |
 | Codex, Antigravity, API 지출 | 공식 문서와 예시 응답으로 만들었습니다. 로그인한 실제 계정과는 아직 대조하지 못했습니다 |
 

@@ -40,7 +40,7 @@ Codex는 [앱과 CLI가 같은 `.codex` 폴더를 쓰므로](https://developers.
 Claude 데스크톱 앱의 로그인은 CLI와 이어진다는 문서가 없어 따로 로그인해야 할 수 있다. 셋 다 실제 앱으로는 아직 확인하지 못했다.
 
 **설치와 로그인** (2026-12-28 확인)
-- 설치 스크립트의 주소는 `connect.rs`의 `installer`에만 둔다. 임시 `HOME`에서 세 도구를 실제로 설치해 앱이 바로 찾는 것을 확인했다 (Linux).
+- 설치 스크립트의 주소는 `connect.rs`의 `installer`에만 둔다. 세 도구를 실제로 설치해 앱이 바로 찾는 것을 확인했다 (Linux와 macOS는 임시 `HOME`, Windows Server 2025는 화면의 버튼으로). CI가 매번 다시 확인한다.
 - 로그인 명령은 `claude auth login`, `codex login`, `agy login`이다. 셋 다 터미널 없이 실행해도 브라우저를 열고 기다린다. 화면이 없으면 `agy`는 코드 입력으로 바뀐다.
 - 로그인 명령의 출력에는 로그인 주소가 있다. 읽거나 남기지 않는다.
 - [Anthropic 정책](https://code.claude.com/docs/en/legal-and-compliance)은 최종 사용자가 수정하지 않은 Claude Code에 자기 구독으로 로그인하는 것을 허용한다. 다만 제품에 Claude Code를 미리 설치하거나 실행하려면
