@@ -1,12 +1,13 @@
 //! 화면에서 부르는 명령. 이름과 페이로드는 `contracts/ipc.md`를 따른다.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use usage_core::{
-    ApiKey, Connection, HistorySeries, Provider, Settings, StatuslineConnector, UsageSnapshot,
-    secret,
+    ApiKey, ConnectStep, Connection, HistorySeries, Provider, Settings, StatuslineConnector,
+    UsageSnapshot, secret,
 };
 
 use crate::app::{self, App};
@@ -101,6 +102,39 @@ pub fn delete_api_key(app: AppHandle, provider: &str) -> Result<Settings> {
     Ok(app::update_settings(&app, |settings| {
         settings.api_budgets.remove(provider.id());
     }))
+}
+
+fn tool(id: &str) -> Result<Provider> {
+    Provider::from_id(id)
+        .filter(|provider| !provider.is_api())
+        .ok_or_else(|| "모르는 도구입니다".to_owned())
+}
+
+/// 로그인을 기다리는 동안 몇 분이고 멈춰 있으므로 다른 명령과 스레드를 나눠 쓰지 않는다.
+#[tauri::command]
+pub async fn connect_tool(app: AppHandle, provider: String) -> Result<()> {
+    let provider = tool(&provider)?;
+    let connect = move || match app.state::<App>().monitor() {
+        Some(monitor) => monitor.connect(provider).map_err(text),
+        None => Ok(()),
+    };
+    tauri::async_runtime::spawn_blocking(connect)
+        .await
+        .map_err(text)?
+}
+
+#[tauri::command]
+pub fn cancel_connect_tool(app: State<'_, App>, provider: &str) -> Result<()> {
+    let provider = tool(provider)?;
+    if let Some(monitor) = app.monitor() {
+        monitor.cancel_connect(provider);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_connecting(app: State<'_, App>) -> BTreeMap<&'static str, ConnectStep> {
+    app.monitor().map(|m| m.connecting()).unwrap_or_default()
 }
 
 #[tauri::command(async)]

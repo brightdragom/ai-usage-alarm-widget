@@ -5,6 +5,7 @@
 mod alerts;
 mod api;
 mod collect;
+mod connect;
 mod connection;
 mod file;
 mod forecast;
@@ -25,6 +26,7 @@ mod tracker;
 
 pub use alerts::Alert;
 pub use collect::{Config, collect, collect_all, data_dir, unix_now};
+pub use connect::{ConnectError, ConnectStep};
 pub use connection::{Connection, ConnectionError, StatuslineConnector};
 pub use forecast::Forecast;
 pub use freshness::STALE_AFTER_SECS;

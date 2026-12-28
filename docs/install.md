@@ -1,6 +1,6 @@
 # 설치
 
-위젯은 이미 설치된 CLI에게 사용량을 물어봅니다. 그래서 **위젯**과 **보려는 도구의 CLI**, 두 가지가 필요합니다.
+위젯을 설치하고, 설정에서 보려는 도구를 연결하면 끝입니다. 터미널은 쓰지 않아도 됩니다.
 
 ## 준비물
 
@@ -8,9 +8,7 @@
 |---|---|
 | Windows | 64비트(x64) Windows 10 또는 11 |
 | macOS | Apple Silicon(M1 이후) Mac. Intel Mac용 설치 파일은 만들지 않습니다 |
-| 도구 | Claude Code, Codex, Antigravity 중 쓰는 것의 CLI와 로그인 |
-
-Claude나 ChatGPT의 데스크톱 앱만 설치했다면 CLI를 따로 설치해야 합니다.
+| 계정 | Claude, ChatGPT, Google 가운데 보려는 것의 구독 계정 |
 
 ## 1. 설치 파일 받기
 
@@ -41,23 +39,42 @@ Claude나 ChatGPT의 데스크톱 앱만 설치했다면 CLI를 따로 설치해
 
 Dock에는 나타나지 않습니다. 화면 위쪽 메뉴 막대에서 아이콘을 찾으세요.
 
-## 3. 도구 설치와 로그인
+## 3. 도구 연결
 
-쓰는 도구만 하면 됩니다. 이미 터미널에서 쓰고 있다면 건너뜁니다.
+위젯의 **도구 연결하기**를 누르거나 설정을 열어 **도구**에서 쓰는 것만 연결합니다.
+
+| 버튼 | 누르면 |
+|---|---|
+| **설치하고 로그인** | 도구를 만든 회사의 공식 설치 프로그램을 내려받아 설치하고, 이어서 로그인 화면을 엽니다. 수백 MB라 몇 분 걸릴 수 있습니다 |
+| **로그인** | 브라우저에서 로그인 화면을 엽니다. 평소 쓰는 계정으로 로그인하면 됩니다 |
+| 버튼 없이 **연결됨** | 이미 쓸 수 있습니다. 할 일이 없습니다 |
+
+로그인은 각 회사의 화면에서 합니다. 위젯은 비밀번호나 로그인 정보를 받지 않습니다. 로그인을 마치면 잠시 뒤 사용률이 나타납니다. 이제 [사용 설명서](usage.md)를 보세요.
+
+### 무엇이 설치되고 무엇이 보이나
+
+구독 사용량을 다른 앱에 알려주는 공식 프로그램이 필요해서 도구마다 하나씩 설치합니다. 직접 실행할 일은 없습니다.
+Claude나 ChatGPT의 데스크톱 앱 안에 같은 프로그램이 들어 있으면 그것을 쓰고 따로 설치하지 않습니다.
+
+| 도구 | 설치하는 것 | 보이는 한도 |
+|---|---|---|
+| Claude Code | Anthropic의 [Claude Code](https://code.claude.com/docs/en/setup) | Claude 웹, 데스크톱 앱, Claude Code가 [함께 쓰는 한도](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits) |
+| Codex | OpenAI의 [Codex](https://github.com/openai/codex) | ChatGPT 플랜의 Codex 한도. Plus, Pro, Business는 [ChatGPT와 함께 쓰는 한도](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)로 바뀌고 있습니다. Instant 채팅은 포함되지 않습니다 |
+| Antigravity | Google의 [Antigravity CLI](https://antigravity.google/docs/cli/install) | Antigravity의 한도. **Gemini 앱의 채팅은 포함되지 않습니다** |
+
+- Codex는 **ChatGPT 계정**으로 로그인해야 합니다. API 키로 로그인하면 사용량이 나오지 않습니다.
+- Gemini CLI는 2026-06-18에 개인 계정 지원이 끝나, 이 앱은 후속 도구인 Antigravity에서 값을 읽습니다.
+- 설치 프로그램은 터미널에서도 쓸 수 있도록 사용자 `PATH`에 자기 폴더를 추가합니다.
+
+### 터미널에서 직접 설치하기
+
+이미 터미널에서 쓰고 있다면 할 일이 없습니다. 버튼 대신 직접 하려면 아래 명령을 씁니다. 2026-12-28에 각 도구의 공식 문서에서 확인했습니다.
 
 | 도구 | macOS | Windows (PowerShell) | 로그인 |
 |---|---|---|---|
-| [Claude Code](https://code.claude.com/docs/en/setup) | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` |
-| [Codex](https://github.com/openai/codex) | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
-| [Antigravity](https://antigravity.google/docs/getting-started/?tab=cli) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy`를 실행하고 안내를 따름 |
-
-설치 명령은 2026-12-28에 각 도구의 공식 문서에서 확인했습니다. 바뀌었을 수 있으니 실패하면 링크를 보세요.
-
-- Codex는 **ChatGPT 계정**으로 로그인해야 합니다. API 키로 로그인하면 사용량이 나오지 않습니다.
-- Antigravity CLI는 1.5.22 이상이 필요합니다.
-- Gemini CLI는 2026-06-18에 개인 계정 지원이 끝나, 이 앱은 후속 도구인 Antigravity에서 값을 읽습니다.
-
-CLI를 새로 설치했다면 위젯을 **종료**했다가 다시 여세요. 잠시 뒤 사용률이 나타나면 끝입니다. 이제 [사용 설명서](usage.md)를 보세요.
+| Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` |
+| Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
+| Antigravity (1.5.22 이상) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy login` |
 
 ## 업데이트
 
@@ -72,6 +89,8 @@ CLI를 새로 설치했다면 위젯을 **종료**했다가 다시 여세요. �
 5. 설정과 이력까지 지우려면 아래 폴더를 삭제합니다.
    - Windows: `%LOCALAPPDATA%\dev.ai-usage-widget.desktop`
    - macOS: `~/Library/Application Support/dev.ai-usage-widget.desktop`
+
+연결할 때 설치한 Claude Code, Codex, Antigravity는 위젯을 지워도 남습니다. 필요 없으면 각 도구의 문서를 보고 지우세요. ([Claude Code](https://code.claude.com/docs/en/setup#uninstall-claude-code))
 
 ## 직접 빌드하기
 

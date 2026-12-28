@@ -27,6 +27,9 @@
 - [x] SQLite 이력과 추이 그래프
 - [x] 도구 연결 화면: 설치 여부 감지, statusline 연결과 해제, 백업
   - Antigravity statusline은 `usage-bridge antigravity`를 직접 연결해야 한다. 설정 파일 형식을 실제로 확인한 뒤 버튼을 만든다.
+- [ ] 터미널 없이 연결: 데스크톱 앱에 든 CLI 찾기, 공식 설치 프로그램 실행, 브라우저 로그인
+  - 구현함. 2026-12-28에 첫 실기기(개인 Windows PC)에서 Claude, ChatGPT, Gemini를 설치했는데도 도구를 하나도 찾지 못해 추가했다. 그 PC의 정확한 원인은 아직 모른다.
+    Linux에서 실제 설치 프로그램 세 개로 설치와 인식을 확인했다. 데스크톱 앱에 든 CLI와 실제 로그인은 실기기 확인이 남았다.
 - 완료 조건: 두 OS 실기기에서 `desktop-shell` 스킬의 체크리스트를 통과한다.
   - 아직 통과하지 않았다. 2026-12-28에 Linux 가상 화면에서 `run.sh smoke`로 표시, 크기 맞춤, 위치 저장과 복원, 중복 실행, 설정 창, 숨기기를 확인했다.
     설정 창에서 statusline을 연결하면 보낸 값이 위젯에 반영되고, 해제하면 원래 명령으로 돌아오는 것도 같은 테스트로 확인했다. 트레이, 투명도, 드래그, 항상 위는 실기기에서만 확인할 수 있다.
@@ -51,5 +54,6 @@
 ## M5. 배포와 OS 고유 위젯 (선택)
 - [ ] 앱 식별자(`dev.ai-usage-widget.desktop`)와 이름 확정. 배포 후에 바꾸면 사용자 설정과 이력이 끊긴다
 - [ ] macOS 서명과 공증(지금은 임시 서명), Windows 서명, 자동 업데이트
+- [ ] Claude Code를 대신 설치하는 기능이 Anthropic 상용 약관의 대상인지 확인 (`docs/providers.md`)
 - [x] macOS WidgetKit, Windows 위젯 보드 타당성 조사: `docs/native-widgets.md`
 - 완료 조건: 깨끗한 기기에서 보안 경고 없이 설치된다.

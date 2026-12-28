@@ -17,7 +17,7 @@ export const API_IDS = Object.keys(API_NAMES);
 
 const REASON_TEXT: Record<Reason, string> = {
   no_data_yet: "도구를 한 번 사용하면 표시됩니다",
-  not_installed: "설치되어 있지 않습니다",
+  not_installed: "아직 연결하지 않았습니다",
   not_signed_in: "로그인이 필요합니다",
   cli_outdated: "도구를 업데이트해야 합니다",
   plan_unsupported: "이 로그인 방식은 사용량을 제공하지 않습니다",
@@ -27,13 +27,6 @@ const REASON_TEXT: Record<Reason, string> = {
   poll_failed: "조회하지 못했습니다",
   parse_failed: "출력 형식을 해석하지 못했습니다",
   rate_limited: "조회 제한에 걸려 잠시 기다립니다",
-};
-
-/** 터미널에서 실행하면 로그인할 수 있는 명령. */
-const SIGN_IN_COMMAND: Record<string, string> = {
-  "claude-code": "claude auth login",
-  codex: "codex login",
-  antigravity: "agy",
 };
 
 const API_REASON_TEXT: Partial<Record<Reason, string>> = {
@@ -49,10 +42,7 @@ export const reasonText = (provider: string, reason: Reason) =>
 /** 사용자가 직접 할 수 있는 다음 행동. 할 일이 없으면 null. */
 export function nextStep(provider: string, reason: Reason): string | null {
   if (provider in API_NAMES) return reason === "not_signed_in" ? "설정에서 Admin 키를 다시 등록하세요" : null;
-  const command = SIGN_IN_COMMAND[provider];
-  if (reason === "not_signed_in" && command) return `터미널에서 ${command} 실행`;
-  if (reason === "not_installed") return "설치했다면 실행 파일 경로를 입력하세요";
-  return null;
+  return reason === "not_signed_in" ? "설정에서 로그인하세요" : null;
 }
 
 export function windowLabel({ id, group, windowMinutes }: UsageWindow): string {

@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +17,8 @@ use process_wrap::std::{CreationFlags, JobObject};
 
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const EXIT_POLL: Duration = Duration::from_millis(10);
+/// 몇 분씩 걸리는 설치와 로그인을 기다리는 간격.
+pub(crate) const WAIT_POLL: Duration = Duration::from_millis(100);
 /// 콘솔 프로그램을 실행할 때 창이 깜빡이지 않게 한다.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -25,6 +28,7 @@ pub(crate) enum ProcessError {
     NotFound,
     PermissionDenied,
     TimedOut,
+    Cancelled,
     OutputTooLarge,
     Io,
 }
@@ -46,7 +50,15 @@ pub(crate) struct Output {
     pub stderr: String,
 }
 
-/// 실행 중인 CLI. 버려지면 그 자식 프로세스까지 함께 종료한다.
+/// 실행을 끝내거나 멈출 때 함께 종료할 범위.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cleanup {
+    Descendants,
+    /// 로그인 명령이 연 브라우저는 사용자의 것이므로 함께 종료하면 안 된다.
+    ProgramOnly,
+}
+
+/// 실행 중인 CLI. 버려지면 `Cleanup`에 정한 범위까지 종료한다.
 pub(crate) struct Process {
     child: Box<dyn ChildWrapper>,
     stdin: Option<ChildStdin>,
@@ -61,6 +73,7 @@ impl Process {
         search_path: &OsStr,
         work_dir: &Path,
         timeout: Duration,
+        cleanup: Cleanup,
         configure: impl FnOnce(&mut Command),
     ) -> Result<Self, ProcessError> {
         let mut command = CommandWrap::with_new(program, |command| {
@@ -72,12 +85,14 @@ impl Process {
                 .stderr(Stdio::piped());
             configure(command);
         });
-        #[cfg(unix)]
-        command.wrap(ProcessGroup::leader());
         #[cfg(windows)]
-        command
-            .wrap(CreationFlags(CREATE_NO_WINDOW))
-            .wrap(JobObject);
+        command.wrap(CreationFlags(CREATE_NO_WINDOW));
+        if cleanup == Cleanup::Descendants {
+            #[cfg(unix)]
+            command.wrap(ProcessGroup::leader());
+            #[cfg(windows)]
+            command.wrap(JobObject);
+        }
         command.wrap(KillOnDrop);
 
         let mut child = command.spawn()?;
@@ -104,10 +119,30 @@ impl Process {
         next(&self.stdout, self.deadline)
     }
 
+    /// 입력을 기다리는 프로그램이 멈추지 않게 한다.
+    pub fn close_input(&mut self) {
+        self.stdin = None;
+    }
+
+    /// 출력은 보지 않고 끝날 때까지 기다린다. 성공했는지 돌려준다.
+    pub fn wait(mut self, cancelled: &AtomicBool) -> Result<bool, ProcessError> {
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status.success());
+            }
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(ProcessError::Cancelled);
+            }
+            if Instant::now() >= self.deadline {
+                return Err(ProcessError::TimedOut);
+            }
+            thread::sleep(WAIT_POLL);
+        }
+    }
+
     /// 더 보낼 입력 없이 끝날 때까지 기다린다.
     pub fn finish(mut self) -> Result<Output, ProcessError> {
-        // 로그인하지 않은 CLI가 입력을 기다리며 멈추지 않게 한다.
-        self.stdin = None;
+        self.close_input();
         let stdout = collect(&self.stdout, self.deadline)?;
         let stderr = collect(&self.stderr, self.deadline)?;
         loop {
@@ -187,9 +222,17 @@ mod tests {
     fn sh(script: &str, timeout: Duration) -> Result<Output, ProcessError> {
         let path = std::env::var_os("PATH").unwrap();
         let dir = std::env::temp_dir();
-        Process::spawn(Path::new("/bin/sh"), &path, &dir, timeout, |command| {
-            command.args(["-c", script]);
-        })?
+        let cleanup = Cleanup::Descendants;
+        Process::spawn(
+            Path::new("/bin/sh"),
+            &path,
+            &dir,
+            timeout,
+            cleanup,
+            |command| {
+                command.args(["-c", script]);
+            },
+        )?
         .finish()
     }
 

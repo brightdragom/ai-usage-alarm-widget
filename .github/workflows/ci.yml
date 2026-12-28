@@ -37,6 +37,12 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
       - run: npm ci
       - run: node scripts/check.cjs --strict
+      # Windows에서는 windows-smoke.ps1이 화면의 단추로 같은 일을 한다.
+      - name: 공식 설치 프로그램으로 도구 설치
+        if: runner.os == 'macOS'
+        run: |
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" WIDGET_TEST_HOME="$(mktemp -d)"
+          HOME="$WIDGET_TEST_HOME" cargo test -p usage-core --lib official_installers -- --ignored --nocapture
       # 서명하지 않은 설치 파일이다. 실기기에서 창을 확인하는 용도로만 쓴다.
       - name: 설치 파일 빌드
         if: runner.os != 'Linux'

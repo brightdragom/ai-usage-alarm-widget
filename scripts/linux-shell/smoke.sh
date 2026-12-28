@@ -28,8 +28,13 @@ esac
 CLI
 cat > "$work/bin/codex" <<CLI
 #!/bin/sh
+if [ "\$1" = login ]; then sleep 3; touch "$work/signed-in"; exit; fi
 read -r line; echo '{"id":1,"result":{}}'; read -r line; read -r line
-echo '{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}'
+if [ -e "$work/signed-in" ]; then
+  echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":81,"windowDurationMins":300,"resetsAt":$(date -d "$soon" +%s)}}}}'
+else
+  echo '{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}'
+fi
 CLI
 chmod +x "$work/bin/"*
 cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
@@ -56,6 +61,12 @@ xdotool mousemove $((200 + 320 - 28)) $((150 + 20)) click 1
 wait_for 15 window "AI Usage Widget 설정" || fail "설정 창이 열리지 않음"
 sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
+
+# Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
+xdotool mousemove 46 614 click 1
+sleep 1.5
+import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
+wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
 
 hidden() { ! window "AI Usage Widget"; }
 # 설정 창의 "위젯 표시"를 끈다. 창 관리자가 없어 설정 창은 화면의 왼쪽 위에 뜬다.

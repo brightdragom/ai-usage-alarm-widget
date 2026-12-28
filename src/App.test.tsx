@@ -4,7 +4,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { devCases, devSettings, devSource } from "./dev/fixtures";
 import { SourceContext } from "./usage/context";
-import type { Settings, UsageSnapshot } from "./usage/contract";
+import type { ConnectStep, Settings, UsageSnapshot } from "./usage/contract";
 import type { Source } from "./usage/source";
 
 beforeAll(() => {
@@ -34,7 +34,7 @@ function show(snapshots: UsageSnapshot[], settings: Partial<Settings> = {}, over
 }
 
 test.each(devCases)("%s: 세 크기로 그린다", async (_name, snapshot) => {
-  const expected = snapshot.reason === "not_installed" ? /설치된 도구를 찾지 못했습니다/ : /^(Claude Code|Codex|Antigravity|OpenAI API|Claude API)$/;
+  const expected = snapshot.reason === "not_installed" ? /아직 연결한 도구가 없습니다/ : /^(Claude Code|Codex|Antigravity|OpenAI API|Claude API)$/;
   for (const size of ["small", "medium", "large"] as const) {
     show([snapshot], { size });
     // oxlint-disable-next-line no-await-in-loop -- 화면을 하나씩 확인한다
@@ -51,7 +51,7 @@ test("설치하지 않은 도구는 다른 도구가 있으면 숨긴다", async
 test("로그아웃 상태에서는 값 대신 할 일을 보여준다", async () => {
   show([snapshotOf("codex/not-signed-in")]);
   expect(await screen.findByText("로그인이 필요합니다")).toBeTruthy();
-  expect(screen.getByText("터미널에서 codex login 실행")).toBeTruthy();
+  expect(screen.getByText("설정에서 로그인하세요")).toBeTruthy();
 });
 
 test("작은 크기는 가장 빠듯한 한도만, 오래된 값이면 측정 시각도 보여준다", async () => {
@@ -119,6 +119,55 @@ test("설정을 바꾸면 전체 설정을 저장한다", async () => {
   fireEvent.change(path, { target: { value: " /opt/codex " } });
   fireEvent.blur(path);
   expect(updateSettings.mock.lastCall?.[0].programs).toEqual({ codex: "/opt/codex" });
+});
+
+test("연결한 도구가 없으면 설정을 여는 버튼을 보여준다", async () => {
+  const openSettings = vi.fn<Source["openSettings"]>().mockResolvedValue();
+  show([snapshotOf("valid/not-installed")], {}, { openSettings });
+  fireEvent.click(await screen.findByRole("button", { name: "도구 연결하기" }));
+  expect(openSettings).toHaveBeenCalledOnce();
+});
+
+test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주고 취소할 수 있다", async () => {
+  const listeners = new Set<() => void>();
+  let steps: Record<string, ConnectStep> = {};
+  const move = (next: Record<string, ConnectStep>) => {
+    steps = next;
+    act(() => listeners.forEach((listener) => listener()));
+  };
+  const connectTool = vi.fn<Source["connectTool"]>().mockRejectedValueOnce("설치하지 못했습니다").mockResolvedValue();
+  const cancelConnectTool = vi.fn<Source["cancelConnectTool"]>().mockResolvedValue();
+  const missing = { ...snapshotOf("valid/not-installed"), provider: "claude-code" };
+  show([missing, snapshotOf("codex/not-signed-in"), snapshotOf("antigravity/cli-two-groups")], {}, {
+    connectTool,
+    cancelConnectTool,
+    connecting: async () => steps,
+    onUsageChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  }, "settings");
+
+  const install = await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" });
+  expect(install.textContent).toBe("설치하고 로그인");
+  expect(screen.getByText(/Anthropic의 공식 프로그램을 내려받아/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Codex 로그인" }).textContent).toBe("로그인");
+  expect(screen.queryByRole("button", { name: /^Antigravity/ })).toBeNull();
+
+  fireEvent.click(install);
+  expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
+  fireEvent.click(install);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(connectTool.mock.calls).toEqual([["claude-code"], ["claude-code"]]);
+
+  move({ "claude-code": "installing" });
+  expect(await screen.findByText(/설치하는 중입니다/)).toBeTruthy();
+  move({ "claude-code": "signing_in" });
+  expect(await screen.findByText(/브라우저에서 로그인을 마쳐/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code 취소" }));
+  expect(cancelConnectTool).toHaveBeenCalledWith("claude-code");
+  move({});
+  expect(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" })).toBeTruthy();
 });
 
 test("statusline 연결 실패를 알리고 상태를 유지한다", async () => {

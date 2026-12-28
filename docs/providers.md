@@ -13,7 +13,38 @@
 | Antigravity (Gemini) | `statusLine` stdin의 `quota` | 푸시, 보조 | 위와 같음 | 문서로 확인 |
 | OpenAI API | `GET /v1/organization/costs` (Admin 키) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
 | Claude API | `GET /v1/organizations/analytics/cost` (Admin 키, 베타) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
-| ChatGPT, Gemini 웹/앱 채팅 | 없음 | - | - | 지원하지 않음 |
+| Gemini 앱 채팅, ChatGPT Instant 채팅 | 없음 | - | - | 지원하지 않음 |
+
+## 프로그램 찾기, 설치, 로그인
+
+사용자가 터미널을 쓰지 않아도 되도록 앱이 `locate.rs`로 찾고 `connect.rs`로 설치와 로그인을 시작한다.
+
+**한도의 범위** (2026-12-28 공식 문서 확인)
+- Claude: [claude.ai, Claude Code, Claude Desktop의 사용량이 같은 한도에 들어간다](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits). CLI 값이 데스크톱 앱 사용량까지 포함한다.
+- ChatGPT: [12월부터 Plus, Pro, Business는 ChatGPT와 Codex가 사용량을 같이 쓴다](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits). Instant 텍스트 채팅은 빠진다.
+  적용이 끝났는지, CLI의 값도 합산되는지는 문서에 없다. **로그인한 계정으로 확인해야 한다.**
+- Gemini 앱 채팅이 Antigravity 한도에 들어간다는 근거는 찾지 못했다.
+
+**찾는 순서**: 사용자가 지정한 경로 → `PATH` → 공식 설치 폴더 → 데스크톱 앱 안의 CLI
+
+데스크톱 앱 안의 위치는 공식 문서에 없고 사용자들의 이슈에서 모았다. 앱이 바뀌면 못 찾을 수 있고, 그때는 설치 버튼이 나온다.
+
+| 앱 | 위치 | 근거 |
+|---|---|---|
+| Claude (Windows) | `%APPDATA%\Claude\claude-code\<버전>\claude.exe`. 스토어(MSIX) 설치는 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming` 아래 | [#62690](https://github.com/anthropics/claude-code/issues/62690) |
+| Claude (macOS) | `~/Library/Application Support/Claude/claude-code/<버전>/[<해시>/]claude.app/Contents/MacOS/claude` | [#120934](https://github.com/anthropics/claude-code/issues/120934) |
+| ChatGPT, Codex (Windows) | `%LOCALAPPDATA%\OpenAI\Codex\bin\[<해시>\]codex.exe` | [#31776](https://github.com/openai/codex/issues/31776) |
+| ChatGPT, Codex (macOS) | `/Applications/{ChatGPT,Codex}.app/Contents/Resources/` 아래 `codex`, `codex-cli/bin/codex` | [#34083](https://github.com/openai/codex/issues/34083), [#67681](https://github.com/openai/codex/issues/67681) |
+
+Codex는 [앱과 CLI가 같은 `.codex` 폴더를 쓰므로](https://developers.openai.com/codex/app/windows) 앱의 로그인을 이어 쓸 수 있다. Antigravity도 [한 번 로그인하면 앱과 CLI가 함께 쓴다](https://antigravity.google/docs/cli/install).
+Claude 데스크톱 앱의 로그인은 CLI와 이어진다는 문서가 없어 따로 로그인해야 할 수 있다. 셋 다 실제 앱으로는 아직 확인하지 못했다.
+
+**설치와 로그인** (2026-12-28 확인)
+- 설치 스크립트의 주소는 `connect.rs`의 `installer`에만 둔다. 임시 `HOME`에서 세 도구를 실제로 설치해 앱이 바로 찾는 것을 확인했다 (Linux).
+- 로그인 명령은 `claude auth login`, `codex login`, `agy login`이다. 셋 다 터미널 없이 실행해도 브라우저를 열고 기다린다. 화면이 없으면 `agy`는 코드 입력으로 바뀐다.
+- 로그인 명령의 출력에는 로그인 주소가 있다. 읽거나 남기지 않는다.
+- [Anthropic 정책](https://code.claude.com/docs/en/legal-and-compliance)은 최종 사용자가 수정하지 않은 Claude Code에 자기 구독으로 로그인하는 것을 허용한다. 다만 제품에 Claude Code를 미리 설치하거나 실행하려면
+  상용 약관에 동의하고 조건을 지켜야 한다고 적혀 있다. 이 앱이 여기에 해당하는지는 **널리 배포하기 전에 Anthropic에 확인한다**. 이름과 로고를 우리 것처럼 쓰지 않는다.
 
 ## Claude Code
 
@@ -33,7 +64,7 @@
 - `extra_usage` 금액은 통화의 최소 단위다. 달러가 아니면 자릿수를 알 수 없어 표시하지 않는다.
 - `ANTHROPIC_API_KEY`가 있으면 구독 대신 키가 쓰이므로 자식 프로세스에서 뺀다.
 
-사용자 컴퓨터에 `claude` CLI가 설치되어 있고 로그인되어 있어야 한다. 데스크톱 앱만 설치했다면 CLI를 따로 설치해야 한다.
+Windows의 `WindowsApps\Claude.exe`는 데스크톱 앱을 여는 별칭이므로 CLI로 쓰지 않는다 ([공식 문서](https://code.claude.com/docs/en/troubleshoot-install)).
 
 ### statusline (보조)
 
@@ -75,7 +106,7 @@
 - `agy usage --json`은 v1.5.22 이상이 필요하고, Gemini API 키 로그인에서는 쓸 수 없다. 공식 폴링 간격 안내가 없으니 5분보다 자주 부르지 않는다.
 - 로그아웃 상태면 stdout은 비어 있고, stderr에 "Please sign in to view account usage"가 나오며 종료 코드는 1이다 (1.6.4에서 확인).
 - 로그인한 출력의 구조는 CodexBar의 테스트 예시를 따랐다. 실제 출력을 얻으면 개인정보를 지워 `captured` 픽스처로 바꾼다.
-- 브라우저 로그인 창이 열릴 수 있다는 보고가 있다. stdin을 닫고 실행하며 로그인은 사용자가 직접 하게 한다.
+- 조회 중에 브라우저 로그인 창이 열릴 수 있다는 보고가 있다. 조회할 때는 stdin을 닫고 실행하며, 로그인은 사용자가 버튼을 눌렀을 때만 시작한다.
 
 금지: OAuth 토큰으로 `cloudcode-pa` 계열 엔드포인트를 직접 호출하는 방식.
 [Gemini CLI 약관 문서](https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md)가 약관 위반이며

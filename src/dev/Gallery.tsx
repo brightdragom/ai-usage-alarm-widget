@@ -20,12 +20,23 @@ function Sample({ title, snapshots, size, theme }: { title: string; snapshots: U
   );
 }
 
+/** 연결된 도구, 로그인할 도구, 설치할 도구를 하나씩 담는다. */
+const connecting = [
+  ["claude-code/cli-model-scoped-and-credits", "claude-code"],
+  ["codex/not-signed-in", "codex"],
+  ["valid/not-installed", "antigravity"],
+  ["openai-api/over-budget", "openai-api"],
+].flatMap(([name = "", provider = ""]) => {
+  const snapshot = find(name);
+  return snapshot ? [{ ...snapshot, provider }] : [];
+});
+
 /** 브라우저에서 여는 개발용 화면. `?theme=dark`로 테마를, `#settings`로 설정 화면을 고른다. */
 export function Gallery() {
   const theme: Theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
   if (location.hash === "#settings") {
     return (
-      <SourceContext value={devSource(typical, { ...devSettings, theme, apiBudgets: { "openai-api": 20 } })}>
+      <SourceContext value={devSource(connecting, { ...devSettings, theme, apiBudgets: { "openai-api": 20 } })}>
         <App page="settings" />
       </SourceContext>
     );

@@ -49,8 +49,20 @@ function Content({ state, size }: { state: Live<UsageSnapshot[]>; size: Settings
 
   // 쓰지 않는 도구가 자리를 차지하지 않게 한다. 설치 여부는 설정 화면에서 보인다.
   const installed = state.value.filter(({ reason }) => reason !== "not_installed");
-  if (installed.length === 0) return <p className="message">설치된 도구를 찾지 못했습니다. 설정에서 실행 파일을 지정할 수 있습니다.</p>;
+  if (installed.length === 0) return <Welcome />;
   return installed.map((snapshot) => <ProviderCard key={snapshot.provider} snapshot={snapshot} size={size} />);
+}
+
+function Welcome() {
+  const source = useSource();
+  return (
+    <div className="message">
+      <p>아직 연결한 도구가 없습니다.</p>
+      <button type="button" className="text-button" onClick={() => void source.openSettings()}>
+        도구 연결하기
+      </button>
+    </div>
+  );
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => Promise<void>; children: ReactNode }) {

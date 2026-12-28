@@ -1,12 +1,16 @@
 //! 백그라운드에서 도구를 조회하고 바뀐 것을 알린다.
 
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
 use crate::alerts::{Alert, Alerts};
 use crate::collect::{Config, collect, unix_now};
+use crate::connect::{self, ConnectError, ConnectStep};
 use crate::history::{History, HistorySeries};
+use crate::process::WAIT_POLL;
 use crate::provider::Provider;
 use crate::settings::Settings;
 use crate::snapshot::UsageSnapshot;
@@ -14,6 +18,8 @@ use crate::tracker::Tracker;
 
 /// statusline으로 받은 값을 2초 안에 화면에 반영하기 위한 간격.
 const TICK: Duration = Duration::from_secs(1);
+/// 연결한 뒤 첫 조회가 끝났는지 확인하는 간격.
+const CONNECT_POLL: Duration = Duration::from_millis(100);
 
 /// 버려지면 조회를 멈춘다. 이미 실행 중인 CLI는 끝나거나 시간이 다 되면 정리된다.
 pub struct Monitor {
@@ -30,6 +36,12 @@ struct State {
     tracker: Tracker,
     alerts: Alerts,
     alert_percents: Vec<u32>,
+    connecting: BTreeMap<&'static str, Connecting>,
+}
+
+struct Connecting {
+    step: ConnectStep,
+    cancelled: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -56,6 +68,7 @@ impl Monitor {
                 tracker: Tracker::new(config.data_dir.clone(), history, settings),
                 alerts: Alerts::load(&config.data_dir),
                 alert_percents: settings.alert_percents.clone(),
+                connecting: BTreeMap::new(),
                 config,
             }),
             on_event: Box::new(on_event),
@@ -98,6 +111,69 @@ impl Monitor {
     pub fn key_changed(&self, provider: Provider) {
         self.shared.lock().tracker.restart(provider);
         self.shared.tick();
+    }
+
+    /// 도구를 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 몇 분이고 돌아오지 않는다.
+    /// 단계가 바뀔 때마다 `Event::Changed`로 알린다.
+    pub fn connect(&self, provider: Provider) -> Result<(), ConnectError> {
+        let id = provider.id();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut state = self.shared.lock();
+        if state.connecting.contains_key(id) {
+            return Err(ConnectError::Busy);
+        }
+        let connecting = Connecting {
+            step: ConnectStep::Checking,
+            cancelled: Arc::clone(&cancelled),
+        };
+        state.connecting.insert(id, connecting);
+        let config = state.config.clone();
+        drop(state);
+
+        let set_step = |step| {
+            if let Some(connecting) = self.shared.lock().connecting.get_mut(id) {
+                connecting.step = step;
+            }
+            (self.shared.on_event)(Event::Changed);
+        };
+        let result = connect::connect(&config, provider, &cancelled, set_step);
+
+        // 새 값이 나오기 전에 끝났다고 하면 화면이 잠깐 로그인하기 전으로 돌아간다.
+        set_step(ConnectStep::Checking);
+        self.shared.lock().tracker.restart(provider);
+        self.shared.tick();
+        while self.shared.lock().tracker.schedule.is_pending(provider) {
+            thread::sleep(CONNECT_POLL);
+        }
+        self.shared.lock().connecting.remove(id);
+        (self.shared.on_event)(Event::Changed);
+        result
+    }
+
+    /// 앱을 끝내기 전에 부른다. 로그인을 기다리던 명령이 혼자 남지 않게 한다.
+    pub fn stop_connecting(&self) {
+        let state = self.shared.lock();
+        for connecting in state.connecting.values() {
+            connecting.cancelled.store(true, Ordering::Relaxed);
+        }
+        let waiting = !state.connecting.is_empty();
+        drop(state);
+        if waiting {
+            thread::sleep(3 * WAIT_POLL);
+        }
+    }
+
+    pub fn cancel_connect(&self, provider: Provider) {
+        if let Some(connecting) = self.shared.lock().connecting.get(provider.id()) {
+            connecting.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 연결하는 중인 도구와 지금 단계.
+    pub fn connecting(&self) -> BTreeMap<&'static str, ConnectStep> {
+        let state = self.shared.lock();
+        let steps = state.connecting.iter().map(|(id, one)| (*id, one.step));
+        steps.collect()
     }
 }
 
@@ -157,6 +233,8 @@ mod tests {
     use crate::api::tests::{openai_page, server};
     use crate::locate::Locator;
     use crate::secret::ApiKey;
+    #[cfg(unix)]
+    use crate::snapshot::Reason;
     use std::time::Instant;
 
     const API: &str = "openai-api";
@@ -167,6 +245,48 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(10), "{what}");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connecting_ends_only_after_the_new_value_is_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let script = r#"#!/bin/sh
+            cd "$(dirname "$0")"
+            case "$1 $2" in
+            "auth login") sleep 0.5; touch signed-in;;
+            "auth status") [ -e signed-in ] && echo '{"loggedIn":true,"authMethod":"claude.ai"}' || { echo '{"loggedIn":false}'; exit 1; };;
+            *) sleep 0.3; echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","group":"session","percent":21,"resets_at":null,"scope":null}]}}}';;
+            esac
+        "#;
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+
+        let monitor = Monitor::start(config, &Settings::default(), |_| {}).unwrap();
+        let reason = || {
+            let shown = monitor.snapshots();
+            let claude = shown.iter().find(|s| s.provider == "claude-code");
+            claude.map(|s| s.reason)
+        };
+        wait_until("로그아웃 상태 표시", || {
+            reason() == Some(Some(Reason::NotSignedIn))
+        });
+        thread::scope(|scope| {
+            let connecting = scope.spawn(|| monitor.connect(Provider::ClaudeCode));
+            wait_until("로그인 단계", || {
+                monitor.connecting().get("claude-code") == Some(&ConnectStep::SigningIn)
+            });
+            let again = monitor.connect(Provider::ClaudeCode);
+            assert_eq!(again, Err(ConnectError::Busy));
+            wait_until("연결 끝", || monitor.connecting().is_empty());
+            assert_eq!(reason(), Some(None));
+            assert_eq!(connecting.join().unwrap(), Ok(()));
+        });
     }
 
     #[test]

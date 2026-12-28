@@ -103,6 +103,13 @@ impl Schedule {
         }
     }
 
+    /// 바로 조회하기로 했고 아직 결과가 나오지 않았다. 숨긴 도구는 조회하지 않는다.
+    pub fn is_pending(&self, provider: Provider) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.provider == provider && e.enabled && (e.running || e.due_at == 0))
+    }
+
     /// 조회 결과에 따라 다음 시각을 정한다. 오류가 이어지면 간격을 두 배씩 늘리고,
     /// 그 전에 한도가 리셋되면(`resets_at`) 새 기간의 값을 바로 읽는다.
     /// 조회하는 동안 `restart`가 불렸으면 `false`. 그 결과는 쓰면 안 된다.

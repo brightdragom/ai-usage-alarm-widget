@@ -9,7 +9,7 @@ use std::{env, fs, io};
 
 use crate::api;
 use crate::locate::Locator;
-use crate::process::{Output, Process, ProcessError};
+use crate::process::{Cleanup, Output, Process, ProcessError};
 use crate::provider::{Provider, antigravity, claude_code, codex};
 use crate::secret::{self, ApiKey};
 use crate::settings::Settings;
@@ -44,6 +44,7 @@ pub struct Config {
     budgets: Vec<(Provider, Option<f64>)>,
     pub(crate) api_key: fn(Provider) -> Option<ApiKey>,
     pub(crate) api_base: Option<String>,
+    pub(crate) installer_url: Option<String>,
     pub(crate) locator: Locator,
 }
 
@@ -60,6 +61,7 @@ impl Config {
             budgets: Vec::new(),
             api_key: secret::read,
             api_base: None,
+            installer_url: None,
             locator: Locator::from_env(),
         })
     }
@@ -86,7 +88,7 @@ impl Config {
         )
     }
 
-    fn program(&self, provider: Provider) -> Option<PathBuf> {
+    pub(crate) fn program(&self, provider: Provider) -> Option<PathBuf> {
         let name = match provider {
             Provider::ClaudeCode => "claude",
             Provider::Codex => "codex",
@@ -105,11 +107,28 @@ impl Config {
         program: &Path,
         configure: impl FnOnce(&mut Command),
     ) -> Result<Process, ProcessError> {
+        self.spawn_for(program, self.timeout, Cleanup::Descendants, configure)
+    }
+
+    pub(crate) fn spawn_for(
+        &self,
+        program: &Path,
+        timeout: Duration,
+        cleanup: Cleanup,
+        configure: impl FnOnce(&mut Command),
+    ) -> Result<Process, ProcessError> {
         // 빈 폴더에서 실행한다. 사용자의 프로젝트 설정을 읽지 않고, 실행할 때마다 새 폴더가 생기지도 않는다.
         let work_dir = self.data_dir.join("workdir");
         fs::create_dir_all(&work_dir)?;
         let search_path = self.locator.search_path(program);
-        Process::spawn(program, &search_path, &work_dir, self.timeout, configure)
+        Process::spawn(
+            program,
+            &search_path,
+            &work_dir,
+            timeout,
+            cleanup,
+            configure,
+        )
     }
 }
 
@@ -159,7 +178,7 @@ fn reason(error: ProcessError) -> Reason {
         ProcessError::NotFound => Reason::NotInstalled,
         ProcessError::PermissionDenied => Reason::PermissionDenied,
         ProcessError::OutputTooLarge => Reason::ParseFailed,
-        ProcessError::TimedOut | ProcessError::Io => Reason::PollFailed,
+        ProcessError::TimedOut | ProcessError::Cancelled | ProcessError::Io => Reason::PollFailed,
     }
 }
 
@@ -310,6 +329,7 @@ mod tests {
                 budgets: Vec::new(),
                 api_key: |_| None,
                 api_base: None,
+                installer_url: None,
                 locator: Locator::only(dir.path()),
             };
             Self { dir, config }

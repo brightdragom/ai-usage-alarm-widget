@@ -29,6 +29,9 @@ fn main() -> tauri::Result<()> {
             commands::update_settings,
             commands::set_api_key,
             commands::delete_api_key,
+            commands::connect_tool,
+            commands::cancel_connect_tool,
+            commands::get_connecting,
             commands::get_autostart,
             commands::set_autostart,
             commands::get_connection,
@@ -41,7 +44,11 @@ fn main() -> tauri::Result<()> {
         .build(tauri::generate_context!())?
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<app::App>().save_settings();
+                let state = app.state::<app::App>();
+                state.save_settings();
+                if let Some(monitor) = state.monitor() {
+                    monitor.stop_connecting();
+                }
             }
         });
     Ok(())

@@ -137,6 +137,14 @@ select {
   color: var(--muted);
 }
 
+.text-button {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+}
+
 .card {
   padding: 8px 0;
 }
@@ -450,9 +458,19 @@ button.window[aria-pressed="true"] {
   width: 110px;
 }
 
-.tool .state {
+.tool .state,
+.tool summary {
   color: var(--muted);
   font-size: 12px;
+}
+
+.tool output.state {
+  color: var(--text);
+}
+
+.tool details input {
+  width: 100%;
+  margin-top: 4px;
 }
 
 .tool input:not([type="checkbox"]),

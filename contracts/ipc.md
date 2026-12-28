@@ -14,6 +14,9 @@
 | `update_settings` | `settings` | 실제로 적용된 `Settings`. `position`은 무시한다 (창이 관리한다). `apiBudgets`는 이미 등록한 API의 예산만 바꾼다 |
 | `set_api_key` | `provider`, `key` | 바뀐 `Settings`. 키는 OS 보안 저장소에만 두고 다시 돌려주지 않는다. `provider`는 `openai-api`나 `claude-api` |
 | `delete_api_key` | `provider` | 바뀐 `Settings`. 키, 예산, 그 API의 이력을 함께 지운다 |
+| `connect_tool` | `provider` | 없음. 도구가 없으면 공식 설치 스크립트로 설치하고, 로그인하지 않았으면 브라우저 로그인을 연다. 끝나거나 취소할 때까지 돌아오지 않는다 |
+| `cancel_connect_tool` | `provider` | 없음. 취소하면 `connect_tool`은 오류 없이 끝난다 |
+| `get_connecting` | 없음 | 연결하는 중인 도구만 담은 `{ [provider]: "checking" \| "installing" \| "signing_in" }`. 단계가 바뀌면 `usage-changed`로 알린다 |
 | `get_autostart` | 없음 | `boolean` |
 | `set_autostart` | `enabled` | 바뀐 뒤의 `boolean` |
 | `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |

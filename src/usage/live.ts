@@ -28,3 +28,4 @@ export function useLive<T>(load: (source: Source) => Promise<T>): Live<T> {
 }
 
 export const loadSnapshots = (source: Source) => source.snapshots();
+export const loadConnecting = (source: Source) => source.connecting();

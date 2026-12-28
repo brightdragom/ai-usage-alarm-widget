@@ -98,4 +98,7 @@ export interface Settings {
   position: { monitor: string | null; x: number; y: number } | null;
 }
 
+/** 도구를 연결하는 단계. */
+export type ConnectStep = "checking" | "installing" | "signing_in";
+
 export type Connection = "connected" | "replaces_command" | "not_connected";

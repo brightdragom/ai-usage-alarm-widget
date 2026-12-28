@@ -1,4 +1,4 @@
-import type { Connection, HistorySeries, Settings, UsageSnapshot } from "./contract";
+import type { Connection, ConnectStep, HistorySeries, Settings, UsageSnapshot } from "./contract";
 
 /** 화면이 앱의 나머지 부분과 만나는 유일한 통로. 이름과 페이로드는 contracts/ipc.md를 따른다. */
 export interface Source {
@@ -10,6 +10,11 @@ export interface Source {
   /** 키는 저장만 할 수 있고 다시 읽을 수 없다. */
   setApiKey: (provider: string, key: string) => Promise<Settings>;
   deleteApiKey: (provider: string) => Promise<Settings>;
+  /** 없으면 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 기다린다. */
+  connectTool: (provider: string) => Promise<void>;
+  cancelConnectTool: (provider: string) => Promise<void>;
+  /** 연결하는 중인 도구. */
+  connecting: () => Promise<Record<string, ConnectStep>>;
   autostart: () => Promise<boolean>;
   setAutostart: (enabled: boolean) => Promise<boolean>;
   connection: () => Promise<Connection>;

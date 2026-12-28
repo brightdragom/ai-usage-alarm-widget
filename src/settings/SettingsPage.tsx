@@ -1,8 +1,8 @@
 import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
 import { useSource } from "../usage/context";
-import { type Connection, type Settings, SIZES, THEMES } from "../usage/contract";
+import { type Connection, type ConnectStep, type Reason, type Settings, SIZES, THEMES } from "../usage/contract";
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
-import { loadSnapshots, useLive } from "../usage/live";
+import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 
 const SIZE_TEXT = { small: "작게", medium: "보통", large: "크게" };
 const THEME_TEXT = { system: "시스템 설정 따르기", light: "밝게", dark: "어둡게" };
@@ -57,22 +57,76 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
   );
 }
 
-function useProviderState(settings: Settings): (id: string) => string {
+interface ProviderState {
+  text: string;
+  reason: Reason | null;
+}
+
+function useProviderState(settings: Settings): (id: string) => ProviderState {
   const live = useLive(loadSnapshots);
   const snapshots = live.kind === "ready" ? live.value : [];
   return (id) => {
-    if (settings.hiddenProviders.includes(id)) return "숨김";
+    if (settings.hiddenProviders.includes(id)) return { text: "숨김", reason: null };
     const snapshot = snapshots.find(({ provider }) => provider === id);
-    if (!snapshot) return "조회 중";
-    if (snapshot.reason === null) return "연결됨";
-    const step = nextStep(id, snapshot.reason);
-    const reason = reasonText(id, snapshot.reason);
-    return step === null ? reason : `${reason}. ${step}`;
+    if (!snapshot) return { text: "조회 중", reason: null };
+    const { reason } = snapshot;
+    return { text: reason === null ? "연결됨" : reasonText(id, reason), reason };
   };
+}
+
+const TOOL_HELP: Record<string, string> = {
+  "claude-code": "Claude 웹, 데스크톱 앱, Claude Code가 함께 쓰는 한도입니다.",
+  codex: "Codex가 알려주는 ChatGPT 플랜의 한도입니다.",
+  antigravity: "Google Antigravity의 한도입니다. Gemini 앱의 채팅은 포함되지 않습니다.",
+};
+/** 설치할 프로그램을 누가 만들었는지 누르기 전에 알린다. */
+const TOOL_MAKER: Record<string, string> = { "claude-code": "Anthropic", codex: "OpenAI", antigravity: "Google" };
+
+const STEP_TEXT: Record<ConnectStep, string> = {
+  checking: "확인하는 중입니다",
+  installing: "설치하는 중입니다. 몇 분 걸릴 수 있습니다",
+  signing_in: "열린 브라우저에서 로그인을 마쳐 주세요",
+};
+
+/** 터미널을 열지 않고 설치와 로그인을 끝낸다. 진행 상태는 앱이 갖고 있어 설정 창을 닫았다 열어도 이어진다. */
+function Connect({ id, state, step }: { id: string; state: ProviderState; step: ConnectStep | undefined }) {
+  const source = useSource();
+  const [error, setError] = useState<string>();
+  const name = providerName(id);
+  const install = state.reason === "not_installed";
+  const label = install ? "설치하고 로그인" : "로그인";
+  const run = (action: Promise<void>) => {
+    setError(undefined);
+    action.catch((reason: unknown) => setError(String(reason)));
+  };
+  return (
+    <>
+      <output className="state">
+        {step ? STEP_TEXT[step] : state.text}
+      </output>
+      {!step && install && (
+        <span className="state">{TOOL_MAKER[id]}의 공식 프로그램을 내려받아 이 컴퓨터에 설치한 뒤 브라우저에서 로그인합니다.</span>
+      )}
+      {step ? (
+        <button type="button" aria-label={`${name} 취소`} onClick={() => run(source.cancelConnectTool(id))}>
+          취소
+        </button>
+      ) : (
+        (install || state.reason === "not_signed_in") && (
+          <button type="button" aria-label={`${name} ${label}`} onClick={() => run(source.connectTool(id))}>
+            {label}
+          </button>
+        )
+      )}
+      {error !== undefined && <p role="alert">{error}</p>}
+    </>
+  );
 }
 
 function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<Settings>) => void }) {
   const state = useProviderState(settings);
+  const connecting = useLive(loadConnecting);
+  const steps = connecting.kind === "ready" ? connecting.value : {};
   const setProgram = (id: string, path: string) => {
     const { [id]: _previous, ...others } = settings.programs;
     set({ programs: path === "" ? others : { ...others, [id]: path } });
@@ -88,19 +142,23 @@ function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<S
             checked={!settings.hiddenProviders.includes(id)}
             onChange={(on) => set({ hiddenProviders: toggle(settings.hiddenProviders, id, !on) })}
           />
-          <span className="state">{state(id)}</span>
-          <input
-            // 다른 곳에서 설정이 바뀌면 입력란도 새 값으로 바꾼다.
-            key={settings.programs[id] ?? ""}
-            type="text"
-            aria-label={`${providerName(id)} 실행 파일 경로`}
-            placeholder="실행 파일 경로 (비워 두면 자동으로 찾기)"
-            defaultValue={settings.programs[id] ?? ""}
-            onBlur={(event) => {
-              const path = event.target.value.trim();
-              if (path !== (settings.programs[id] ?? "")) setProgram(id, path);
-            }}
-          />
+          <span className="state">{TOOL_HELP[id]}</span>
+          <Connect id={id} state={state(id)} step={steps[id]} />
+          <details open={settings.programs[id] !== undefined}>
+            <summary>실행 파일 직접 지정</summary>
+            <input
+              // 다른 곳에서 설정이 바뀌면 입력란도 새 값으로 바꾼다.
+              key={settings.programs[id] ?? ""}
+              type="text"
+              aria-label={`${providerName(id)} 실행 파일 경로`}
+              placeholder="실행 파일 경로 (비워 두면 자동으로 찾기)"
+              defaultValue={settings.programs[id] ?? ""}
+              onBlur={(event) => {
+                const path = event.target.value.trim();
+                if (path !== (settings.programs[id] ?? "")) setProgram(id, path);
+              }}
+            />
+          </details>
         </div>
       ))}
     </fieldset>
@@ -114,6 +172,11 @@ const KEY_HELP: Record<string, string> = {
 
 function Apis({ settings, onChange }: { settings: Settings; onChange: (settings: Settings) => void }) {
   const state = useProviderState(settings);
+  const stateText = (id: string) => {
+    const { text, reason } = state(id);
+    const step = reason === null ? null : nextStep(id, reason);
+    return step === null ? text : `${text}. ${step}`;
+  };
   return (
     <fieldset>
       <legend>API 지출 (선택)</legend>
@@ -126,7 +189,7 @@ function Apis({ settings, onChange }: { settings: Settings; onChange: (settings:
           <Api
             key={id}
             id={id}
-            state={state(id)}
+            state={stateText(id)}
             budget={budget}
             setBudget={(next) => onChange({ ...settings, apiBudgets: { ...settings.apiBudgets, [id]: next } })}
           />

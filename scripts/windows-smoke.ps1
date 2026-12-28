@@ -52,6 +52,7 @@ public static class Win {
     public static void WatchConsoles() {
         var before = new ConcurrentDictionary<IntPtr, string>();
         Look((window, title) => before[window] = title);
+        seen.Clear();
         watching = true;
         new Thread(() => {
             while (watching) { Look((window, title) => { if (!before.ContainsKey(window)) seen[window] = title; }); Thread.Sleep(10); }
@@ -133,8 +134,12 @@ Window 'backdrop' 30 | Out-Null
 New-Item -ItemType Directory -Force "$work\bin" | Out-Null
 $soon = [DateTimeOffset]::UtcNow.AddMinutes(80)
 $later = [DateTimeOffset]::UtcNow.AddDays(3)
-# npm으로 설치한 CLI처럼 .cmd 래퍼가 node를 부르게 한다.
-'claude', 'codex' | ForEach-Object { "@echo off`r`nnode `"%~dp0$_.js`" %*" | Set-Content "$work\bin\$_.cmd" -Encoding ascii }
+# 공식 설치 폴더에 두고 경로를 지정하지 않아 자동으로 찾는지 본다. npm으로 설치한 CLI처럼 .cmd 래퍼가 node를 부르게 한다.
+$folders = @{ claude = "$env:USERPROFILE\.local\bin"; codex = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin" }
+$folders.GetEnumerator() | ForEach-Object {
+    New-Item -ItemType Directory -Force $_.Value | Out-Null
+    "@echo off`r`nnode `"$work\bin\$($_.Key).js`" %*" | Set-Content "$($_.Value)\$($_.Key).cmd" -Encoding ascii
+}
 @"
 const limit = (kind, group, percent, resets_at) => ({ kind, group, percent, resets_at, scope: null });
 console.log(JSON.stringify(process.argv[2] === 'auth'
@@ -144,13 +149,26 @@ console.log(JSON.stringify(process.argv[2] === 'auth'
       limit('weekly_all', 'weekly', 31, '$($later.ToString('yyyy-MM-ddTHH:mm:ssZ'))')] } } }));
 "@ | Set-Content "$work\bin\claude.js"
 @'
-require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id } = JSON.parse(line);
-  if (id === 1) console.log('{"id":1,"result":{}}');
-  if (id === 2) console.log('{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}');
-});
+const fs = require('fs');
+const signedIn = `${__dirname}/signed-in`;
+if (process.argv[2] === 'login') {
+  // 브라우저 역할. 로그인이 끝나도 닫히면 안 된다.
+  const browser = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { detached: true, stdio: 'ignore', windowsHide: true });
+  fs.writeFileSync(`${__dirname}/browser.pid`, `${browser.pid}`);
+  setTimeout(() => { fs.writeFileSync(signedIn, ''); process.exit(0); }, 3000);
+} else {
+  require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+    const { id } = JSON.parse(line);
+    if (id === 1) console.log('{"id":1,"result":{}}');
+    if (id !== 2) return;
+    const primary = { usedPercent: 47, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7200 };
+    console.log(JSON.stringify(fs.existsSync(signedIn)
+      ? { id, result: { rateLimits: { primary } } }
+      : { id, error: { code: -32600, message: 'codex account authentication required to read rate limits' } }));
+  });
+}
 '@ | Set-Content "$work\bin\codex.js"
-@{ theme = 'light'; programs = @{ 'claude-code' = "$work\bin\claude.cmd"; codex = "$work\bin\codex.cmd" } } | ConvertTo-Json | Set-Content "$data\settings.json"
+@{ theme = 'light' } | ConvertTo-Json | Set-Content "$data\settings.json"
 '{"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' | Set-Content $claudeSettings
 
 Check '설치' {
@@ -171,7 +189,7 @@ Check '입력 중이던 창의 포커스를 뺏지 않음' {
     Start-Sleep 1
     if ([Win]::Foreground() -eq $script:process.Id) { throw '위젯이 포커스를 가져감' }
 }
-Check '값을 읽어 화면에 표시' {
+Check '도구를 자동으로 찾아 값을 표시' {
     Wait-Text $widgetTitle '사용 84%' 40
     Wait-Text $widgetTitle '사용 31%'
     Wait-Text $widgetTitle '로그인이 필요합니다'
@@ -231,6 +249,15 @@ Check '설정 창' {
     Wait-Text $settingsTitle 'Claude Code에 연결'
     Start-Sleep 1
     Test-Transparency 'settings'
+}
+Check '설정에서 로그인하면 값이 나오고 브라우저는 남음' {
+    Press $settingsTitle 'Codex 로그인'
+    Wait-Text $settingsTitle '브라우저에서 로그인을 마쳐'
+    Wait-Text $widgetTitle '사용 47%'
+    Start-Sleep 1
+    $browser = Get-Process -Id (Get-Content "$work\bin\browser.pid") -ErrorAction SilentlyContinue
+    if (-not $browser) { throw '로그인이 끝나면서 브라우저까지 닫힘' }
+    Stop-Process $browser -Force
 }
 Check '자동 시작 등록과 해제' {
     # CI는 관리자 권한이라 모든 사용자(HKLM)에 등록된다. 보통 사용자는 HKCU에 등록된다.
@@ -315,6 +342,32 @@ Check '메모리와 유휴 CPU' {
     $family = Family
     $cpu = ((Family | Measure-Object CPU -Sum).Sum - $before) / 15 * 100
     "프로세스 $($family.Count)개, 전용 메모리 $([math]::Round(($family | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB))MB, CPU $([math]::Round($cpu, 1))%"
+}
+# 가짜 CLI를 치우고 실제 설치 프로그램을 내려받아 설치한다. 로그인은 브라우저를 여는 데까지만 하고 취소한다.
+Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
+    $folders.GetEnumerator() | ForEach-Object { Remove-Item "$($_.Value)\$($_.Key).cmd" }
+    if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
+    Press $widgetTitle '지금 새로고침'
+    $count = { param($pattern) [regex]::Matches((Text $settingsTitle), $pattern).Count }
+    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; Codex = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; Antigravity = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
+    Wait-For 30 '설치 단추 세 개' { (& $count '공식 프로그램을 내려받아') -ge 3 } | Out-Null
+    (Capture 'connect-before').Dispose()
+    [Win]::WatchConsoles()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 설치하고 로그인" }
+    try { Wait-For 240 '세 도구의 로그인 안내' { (& $count '브라우저에서 로그인을 마쳐') -ge 3 } | Out-Null }
+    catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
+    $seconds = [math]::Round($clock.Elapsed.TotalSeconds)
+    $missing = $tools.Values | Where-Object { -not (Test-Path $_) }
+    if ($missing) { throw "없는 파일: $($missing -join ', ')" }
+    Start-Sleep 3
+    (Capture 'connect-sign-in').Dispose()
+    $seen = [Win]::Consoles()
+    if ($seen) { throw "나타난 창: $($seen -join ', ')" }
+    $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 취소" }
+    Wait-For 40 '취소한 뒤 로그인 안내' { (& $count '로그인이 필요합니다') -ge 3 } | Out-Null
+    Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex, agy -ErrorAction SilentlyContinue) } | Out-Null
+    "${seconds}초"
 }
 Check '제거' {
     Stop-Process $script:process -Force
