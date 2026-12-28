@@ -265,6 +265,20 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" })).toBeTruthy();
 });
 
+const advanced = async () => (await screen.findByText("고급")).closest("details") as HTMLDetailsElement;
+
+test("statusline 연결은 고급에 접어 두고, 이미 연결했으면 펼친다", async () => {
+  show([], {}, {}, "settings");
+  const folded = await advanced();
+  expect(await within(folded).findByText(/statusline/)).toBeTruthy();
+  expect(folded.open).toBe(false);
+  cleanup();
+  show([], {}, { connection: async () => "connected" }, "settings");
+  const unfolded = await advanced();
+  await waitFor(() => expect(unfolded.open).toBe(true));
+  expect(within(unfolded).getByRole("button", { name: "연결 해제" })).toBeTruthy();
+});
+
 test("statusline 연결 실패를 알리고 상태를 유지한다", async () => {
   const setConnected = vi.fn<Source["setConnected"]>().mockRejectedValue(new Error("해석할 수 없음"));
   show([], {}, { setConnected }, "settings");

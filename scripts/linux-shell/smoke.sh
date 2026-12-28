@@ -96,12 +96,16 @@ wait_for 5 window "AI Usage Widget" || fail "최소화한 뒤 다시 실행해�
 eval "$(geometry)"
 [ "$X,$Y" = 200,150 ] || fail "최소화한 뒤 원래 자리로 돌아오지 않음: $X,$Y"
 
-# 설정 창을 끝까지 내려 맨 아래의 "Claude Code에 연결"을 누른다. 위젯과 겹치지 않는 왼쪽 끝을 쓴다.
+# 설정 창을 끝까지 내려 맨 아래의 "고급"을 펼치고 "Claude Code에 연결"을 누른다. 위젯과 겹치지 않는 왼쪽 끝을 쓴다.
 claude_settings=$HOME/.claude/settings.json
 mkdir -p "$HOME/.claude" && echo '{"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' > "$claude_settings"
 eval "$(xdotool getwindowgeometry --shell "$(window "AI Usage Widget 설정")")"
-xdotool mousemove 90 $((HEIGHT - 60)) click --repeat 40 --delay 20 5
-sleep 1
+scroll_down() { xdotool mousemove 90 $((HEIGHT - 60)) click --repeat 40 --delay 20 5; sleep 1; }
+scroll_down
+import -window "$(window "AI Usage Widget 설정")" "$out/advanced.png"
+xdotool mousemove 50 $((HEIGHT - 30)) click 1
+sleep 0.5
+scroll_down
 xdotool mousemove 50 $((HEIGHT - 35)) click 1
 wait_for 5 grep -q usage-bridge "$claude_settings" || fail "연결 버튼을 눌러도 statusline이 연결되지 않음"
 status_line=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).statusLine.command' "$claude_settings")

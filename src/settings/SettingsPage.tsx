@@ -247,12 +247,20 @@ const CONNECTION_TEXT: Record<Connection, string> = {
   not_connected: "Claude Code 설정 파일에 statusline 명령을 추가합니다. 바꾸기 전에 사본을 남깁니다.",
 };
 
+/** 터미널을 쓰지 않는 대부분의 사용자에게는 필요 없으므로 접어 둔다. 이미 연결했으면 해제할 수 있게 펼친다. */
 function StatuslineConnection() {
   const source = useSource();
+  const [open, setOpen] = useState(false);
   const [connection, setConnection] = useState<Connection>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    source.connection().then(setConnection, (reason: unknown) => setError(String(reason)));
+    source.connection().then(
+      (current) => {
+        setConnection(current);
+        if (current === "connected") setOpen(true);
+      },
+      (reason: unknown) => setError(String(reason)),
+    );
   }, [source]);
 
   const connected = connection === "connected";
@@ -261,15 +269,18 @@ function StatuslineConnection() {
     source.setConnected(!connected).then(setConnection, (reason: unknown) => setError(String(reason)));
   };
   return (
-    <fieldset>
-      <legend>터미널에서 더 빠르게 갱신 (선택)</legend>
-      <p>터미널에서 Claude Code를 쓸 때 응답이 끝날 때마다 값을 받습니다. 연결하지 않아도 정해진 간격으로 조회합니다.</p>
-      {connection && <p>{CONNECTION_TEXT[connection]}</p>}
-      {error !== undefined && <p role="alert">{error}</p>}
-      <button type="button" disabled={!connection} onClick={change}>
-        {connected ? "연결 해제" : "Claude Code에 연결"}
-      </button>
-    </fieldset>
+    <details className="advanced" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>고급</summary>
+      <fieldset>
+        <legend>터미널에서 더 빠르게 갱신</legend>
+        <p>터미널에서 Claude Code를 쓸 때만 효과가 있습니다. 응답이 끝날 때마다 값을 받습니다. 연결하지 않아도 정해진 간격으로 조회합니다.</p>
+        {connection && <p>{CONNECTION_TEXT[connection]}</p>}
+        {error !== undefined && <p role="alert">{error}</p>}
+        <button type="button" disabled={!connection} onClick={change}>
+          {connected ? "연결 해제" : "Claude Code에 연결"}
+        </button>
+      </fieldset>
+    </details>
   );
 }
 

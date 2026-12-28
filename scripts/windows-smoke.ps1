@@ -136,6 +136,11 @@ function Element($title, $name, $type) {
 function Text($title) { (Elements $title | ForEach-Object { $_.Current.Name }) -join '|' }
 function Wait-Text($title, $pattern, $seconds = 20) { Wait-For $seconds "화면에 '$pattern' 표시" { (Text $title) -match $pattern } | Out-Null }
 function Press($title, $name) { (Element $title $name 'Button').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+function Expand($title, $name) {
+    $pattern = [Windows.Automation.ExpandCollapsePattern]::Pattern
+    $element = Wait-For 20 "'$name' 찾기" { Elements $title | Where-Object { $_.Current.Name -eq $name -and $_.GetSupportedPatterns() -contains $pattern } | Select-Object -First 1 }
+    $element.GetCurrentPattern($pattern).Expand()
+}
 function Switch-Box($title, $name) { (Element $title $name 'CheckBox').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
 function Start-App { Start-Process $app -PassThru }
 function Settings { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
@@ -267,7 +272,8 @@ Check '두 번 실행해도 하나만 유지' {
 }
 Check '설정 창' {
     Press $widgetTitle '설정'
-    Wait-Text $settingsTitle 'Claude Code에 연결'
+    Wait-Text $settingsTitle '고급'
+    if ((Text $settingsTitle) -match 'Claude Code에 연결') { throw '고급 항목이 접혀 있지 않음' }
     Start-Sleep 1
     Test-Transparency 'settings'
 }
@@ -311,6 +317,7 @@ Check 'API 키를 자격 증명 관리자에만 저장하고 지움' {
     ($stored | Select-Object -First 1).Line.Trim()
 }
 Check 'Claude Code statusline 연결과 해제' {
+    Expand $settingsTitle '고급'
     Press $settingsTitle 'Claude Code에 연결'
     $command = try { Wait-For 5 '연결' { (Get-Content $claudeSettings -Raw | ConvertFrom-Json).statusLine.command | Where-Object { $_ -match 'usage-bridge' } } }
     catch { throw "연결되지 않음: $((Text $settingsTitle) -split '\|' | Where-Object { $_ -match '없습니다|못했습니다' -and $_ -match '경로|설정' } | Select-Object -First 1)" }

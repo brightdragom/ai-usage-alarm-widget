@@ -476,6 +476,14 @@ button.window[aria-pressed="true"] {
   font-weight: 600;
 }
 
+.settings .advanced > summary {
+  font-weight: 600;
+}
+
+.settings .advanced > fieldset {
+  margin-top: 12px;
+}
+
 .settings p {
   color: var(--muted);
 }
