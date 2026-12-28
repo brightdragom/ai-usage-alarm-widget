@@ -1,0 +1,87 @@
+# 설치
+
+위젯은 이미 설치된 CLI에게 사용량을 물어봅니다. 그래서 **위젯**과 **보려는 도구의 CLI**, 두 가지가 필요합니다.
+
+## 준비물
+
+| | 필요한 것 |
+|---|---|
+| Windows | 64비트(x64) Windows 10 또는 11 |
+| macOS | Apple Silicon(M1 이후) Mac. Intel Mac용 설치 파일은 만들지 않습니다 |
+| 도구 | Claude Code, Codex, Antigravity 중 쓰는 것의 CLI와 로그인 |
+
+Claude나 ChatGPT의 데스크톱 앱만 설치했다면 CLI를 따로 설치해야 합니다.
+
+## 1. 설치 파일 받기
+
+아직 정식 배포판이 없어 GitHub의 자동 빌드에서 받습니다. 이 저장소를 볼 수 있는 GitHub 계정으로 로그인해야 합니다.
+
+1. [CI 실행 목록](https://github.com/brightdragom/ai-usage-widget/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)에서 맨 위의 성공한 실행을 엽니다.
+2. 아래쪽 **Artifacts**에서 내 컴퓨터에 맞는 것을 받아 압축을 풉니다.
+   - Windows: `ai-usage-widget-Windows` → `AI Usage Widget_0.1.0_x64-setup.exe`
+   - macOS: `ai-usage-widget-macOS` → `AI Usage Widget_0.1.0_aarch64.dmg`
+
+파일은 빌드한 지 14일이 지나면 지워집니다. 그 뒤에는 새 빌드에서 받거나 [직접 빌드](#직접-빌드하기)합니다.
+
+## 2. 위젯 설치
+
+설치 파일에 아직 서명이 없어 운영체제가 경고합니다. 위의 방법으로 직접 받은 파일일 때만 계속하세요.
+
+### Windows
+
+1. 설치 파일을 실행합니다. **Windows의 PC 보호** 창이 뜨면 **추가 정보** → **실행**을 누릅니다.
+2. 안내를 따라 설치합니다. 관리자 권한은 필요 없고, 기본 위치는 `%LOCALAPPDATA%\AI Usage Widget`입니다. 화면을 그리는 데 필요한 WebView2가 없으면 설치 중에 내려받습니다.
+3. 시작 메뉴에서 **AI Usage Widget**을 엽니다.
+
+### macOS
+
+1. DMG를 열고 **AI Usage Widget**을 **응용 프로그램** 폴더로 끌어 놓습니다.
+2. 앱을 엽니다. 개발자를 확인할 수 없다는 경고가 뜨면 창을 닫습니다.
+3. **시스템 설정 → 개인정보 보호 및 보안**에서 아래로 내려 **그래도 열기**를 누르고 한 번 더 확인합니다. ([Apple 안내](https://support.apple.com/ko-kr/102445))
+
+Dock에는 나타나지 않습니다. 화면 위쪽 메뉴 막대에서 아이콘을 찾으세요.
+
+## 3. 도구 설치와 로그인
+
+쓰는 도구만 하면 됩니다. 이미 터미널에서 쓰고 있다면 건너뜁니다.
+
+| 도구 | macOS | Windows (PowerShell) | 로그인 |
+|---|---|---|---|
+| [Claude Code](https://code.claude.com/docs/en/setup) | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` |
+| [Codex](https://github.com/openai/codex) | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
+| [Antigravity](https://antigravity.google/docs/getting-started/?tab=cli) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy`를 실행하고 안내를 따름 |
+
+설치 명령은 2026-12-28에 각 도구의 공식 문서에서 확인했습니다. 바뀌었을 수 있으니 실패하면 링크를 보세요.
+
+- Codex는 **ChatGPT 계정**으로 로그인해야 합니다. API 키로 로그인하면 사용량이 나오지 않습니다.
+- Antigravity CLI는 1.5.22 이상이 필요합니다.
+- Gemini CLI는 2026-06-18에 개인 계정 지원이 끝나, 이 앱은 후속 도구인 Antigravity에서 값을 읽습니다.
+
+CLI를 새로 설치했다면 위젯을 **종료**했다가 다시 여세요. 잠시 뒤 사용률이 나타나면 끝입니다. 이제 [사용 설명서](usage.md)를 보세요.
+
+## 업데이트
+
+자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 새 설치 파일을 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다.
+
+## 제거
+
+1. "Claude Code에 연결"을 눌렀다면 설정에서 먼저 **연결 해제**를 누릅니다. 그래야 원래 쓰던 statusline으로 돌아갑니다.
+2. API 키를 등록했다면 **키 삭제**를 누릅니다. 키는 운영체제의 보안 저장소에 있어 앱을 지워도 남습니다.
+3. **로그인할 때 자동으로 시작**을 끄고, 트레이(메뉴 막대) 아이콘에서 **종료**합니다.
+4. Windows는 **설정 → 앱 → 설치된 앱**에서 제거하고, macOS는 응용 프로그램 폴더에서 앱을 휴지통으로 옮깁니다.
+5. 설정과 이력까지 지우려면 아래 폴더를 삭제합니다.
+   - Windows: `%LOCALAPPDATA%\dev.ai-usage-widget.desktop`
+   - macOS: `~/Library/Application Support/dev.ai-usage-widget.desktop`
+
+## 직접 빌드하기
+
+설치 파일은 만들려는 운영체제에서 빌드해야 합니다. Node 24 이상, [Rust](https://rustup.rs), [Tauri 준비물](https://v2.tauri.app/start/prerequisites/)(Windows는 C++ 빌드 도구, macOS는 Xcode 명령줄 도구)이 필요합니다.
+
+```bash
+git clone https://github.com/brightdragom/ai-usage-widget.git
+cd ai-usage-widget
+npm ci
+npm run tauri build
+```
+
+결과는 `target/release/bundle/`의 `nsis/`(Windows)나 `dmg/`(macOS)에 생깁니다.

@@ -6,6 +6,7 @@ Windows와 macOS 바탕화면에 띄우는 위젯. Claude Code, Codex(ChatGPT �
 - 무엇을 만드는가: @docs/product.md
 - 어떤 순서로 만드는가: `docs/roadmap.md` (진행 상태의 유일한 기록)
 - 데이터를 어디서 가져오는가: `docs/providers.md` (어댑터를 만지기 전에 반드시 읽는다)
+- 사용자에게 어떻게 설명하는가: `README.md`, `docs/install.md`, `docs/usage.md` (화면 문구나 동작을 바꾸면 함께 고친다)
 
 ## 구조와 소유권
 
