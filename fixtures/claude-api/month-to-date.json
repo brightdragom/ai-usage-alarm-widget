@@ -1,0 +1,63 @@
+{
+  "description": "금액은 센트 단위 문자열이고, 측정 시각은 집계가 갱신된 시각이다",
+  "provenance": "docs-derived",
+  "now": 1738420000,
+  "observedAt": 1738420000,
+  "input": {
+    "budget": 50,
+    "responses": [
+      {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "starting_at": "2025-02-01T00:00:00Z",
+              "ending_at": "2025-02-01T14:00:00Z",
+              "group": {
+                "model": null,
+                "workspace_id": null
+              },
+              "cost": {
+                "currency": "USD",
+                "amount": "4128.250000",
+                "list_amount": "4128.250000",
+                "requests": 120
+              }
+            }
+          ],
+          "has_more": false,
+          "next_page": null,
+          "data_refreshed_at": "2025-02-01T12:00:00Z"
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-api",
+    "plan": null,
+    "source": "admin-api",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738411200,
+    "windows": [
+      {
+        "id": "monthly_budget",
+        "group": null,
+        "windowMinutes": null,
+        "usedPercent": 82.57,
+        "resetsAt": 1740787200,
+        "disabled": false
+      }
+    ],
+    "credits": {
+      "unit": "usd",
+      "used": "41.28",
+      "limit": "50",
+      "balance": null,
+      "unlimited": false,
+      "estimated": false,
+      "period": "monthly"
+    }
+  }
+}

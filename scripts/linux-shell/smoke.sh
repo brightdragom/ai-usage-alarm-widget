@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# 가짜 CLI로 앱 전체를 가상 화면에서 돌려 본다. run.sh smoke가 컨테이너 안에서 실행한다.
+#   smoke.sh <앱 실행 파일> <스크린샷 폴더>
+set -euo pipefail
+app=$1 out=$2
+work=$(mktemp -d)
+# 한글 창 제목을 찾으려면 UTF-8 로캘이 필요하다.
+export LC_ALL=C.UTF-8 AI_USAGE_WIDGET_DATA_DIR=$work/data WEBKIT_DISABLE_DMABUF_RENDERER=1 HOME=$work/home
+mkdir -p "$out" "$work/bin" "$AI_USAGE_WIDGET_DATA_DIR" "$HOME"
+pid=
+trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
+
+fail() { echo "실패: $1" >&2; import -window root "$out/failed.png" || true; exit 1; }
+# 조건이 참이 될 때까지 최대 $1초 기다린다.
+wait_for() { local n=$(($1 * 5)); shift; until "$@" >/dev/null 2>&1; do n=$((n - 1)); [ $n -gt 0 ] || return 1; sleep 0.2; done; }
+window() { xdotool search --onlyvisible --name "^$1\$"; }
+geometry() { xdotool getwindowgeometry --shell "$(window "AI Usage Widget")"; }
+setting() { grep -q "$1" "$AI_USAGE_WIDGET_DATA_DIR/settings.json"; }
+stopped() { ! kill -0 "$1" 2>/dev/null; }
+
+soon=$(date -u -d '+80 minutes' +%Y-%m-%dT%H:%M:%SZ) later=$(date -u -d '+3 days' +%Y-%m-%dT%H:%M:%SZ)
+cat > "$work/bin/claude" <<CLI
+#!/bin/sh
+case "\$1" in
+  auth) echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}' ;;
+  *) echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","group":"session","percent":84,"resets_at":"$soon","scope":null},{"kind":"weekly_all","group":"weekly","percent":31,"resets_at":"$later","scope":null}]}}}' ;;
+esac
+CLI
+cat > "$work/bin/codex" <<CLI
+#!/bin/sh
+read -r line; echo '{"id":1,"result":{}}'; read -r line; read -r line
+echo '{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}'
+CLI
+chmod +x "$work/bin/"*
+cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
+{"theme":"light","apiBudgets":{"openai-api":100},"programs":{"claude-code":"$work/bin/claude","codex":"$work/bin/codex"}}
+JSON
+
+"$app" & pid=$!
+wait_for 20 window "AI Usage Widget" || fail "위젯 창이 뜨지 않음"
+wait_for 20 grep -q '"threshold":80' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "84%인데 80% 알림이 기록되지 않음"
+sleep 2
+import -window root "$out/widget.png"
+eval "$(geometry)"
+[ "$WIDTH" = 320 ] && [ "$HEIGHT" -gt 150 ] && [ "$HEIGHT" -lt 500 ] || fail "창 크기가 내용에 맞지 않음: ${WIDTH}x$HEIGHT"
+echo "창 크기 ${WIDTH}x$HEIGHT, 위치 $X,$Y"
+
+xdotool windowmove "$(window "AI Usage Widget")" 200 150
+wait_for 5 setting '"x": 200' || fail "옮긴 위치가 저장되지 않음"
+
+timeout 10 "$app" || fail "두 번째 실행이 바로 끝나지 않음"
+kill -0 "$pid" || fail "두 번째 실행 뒤 원래 앱이 죽음"
+
+# 새로고침 버튼 옆의 설정 버튼을 누른다.
+xdotool mousemove $((200 + 320 - 28)) $((150 + 20)) click 1
+wait_for 15 window "AI Usage Widget 설정" || fail "설정 창이 열리지 않음"
+sleep 2
+import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
+
+hidden() { ! window "AI Usage Widget"; }
+# 설정 창의 "위젯 표시"를 끈다. 창 관리자가 없어 설정 창은 화면의 왼쪽 위에 뜬다.
+xdotool mousemove 28 190 click 1
+wait_for 5 hidden || fail "표시를 꺼도 위젯이 숨지 않음 (settings.png에서 체크 상자의 위치가 바뀌었는지 확인)"
+setting '"visible": false' || fail "숨긴 상태가 저장되지 않음"
+kill -0 "$pid" || fail "위젯을 숨기자 앱이 끝남"
+timeout 10 "$app" || fail "숨긴 상태에서 두 번째 실행이 끝나지 않음"
+wait_for 5 window "AI Usage Widget" || fail "다시 실행해도 위젯이 나타나지 않음"
+
+# 설정 창을 끝까지 내려 맨 아래의 "Claude Code에 연결"을 누른다. 위젯과 겹치지 않는 왼쪽 끝을 쓴다.
+claude_settings=$HOME/.claude/settings.json
+mkdir -p "$HOME/.claude" && echo '{"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' > "$claude_settings"
+eval "$(xdotool getwindowgeometry --shell "$(window "AI Usage Widget 설정")")"
+xdotool mousemove 90 $((HEIGHT - 60)) click --repeat 40 --delay 20 5
+sleep 1
+xdotool mousemove 50 $((HEIGHT - 35)) click 1
+wait_for 5 grep -q usage-bridge "$claude_settings" || fail "연결 버튼을 눌러도 statusline이 연결되지 않음"
+status_line=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).statusLine.command' "$claude_settings")
+input="{\"rate_limits\":{\"five_hour\":{\"used_percentage\":96,\"resets_at\":$(date -d "$soon" +%s)}}}"
+[ "$(echo "$input" | sh -c "$status_line")" = mine ] || fail "연결한 뒤 원래 statusline이 나오지 않음"
+wait_for 3 grep -q '"threshold":95' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "statusline으로 보낸 96%가 앱에 반영되지 않음"
+xdotool mousemove 50 $((HEIGHT - 35)) click 1
+wait_for 5 grep -q '"command": *"echo mine"' "$claude_settings" || fail "연결을 해제해도 원래 statusline으로 돌아오지 않음"
+import -window root "$out/connected.png"
+
+kill "$pid"; wait_for 5 stopped "$pid" || fail "종료되지 않음"
+
+"$app" & pid=$!
+wait_for 20 window "AI Usage Widget" || fail "다시 켰을 때 창이 뜨지 않음"
+sleep 2
+eval "$(geometry)"
+[ "$X,$Y" = 200,150 ] || fail "저장한 위치로 돌아오지 않음: $X,$Y"
+# 웹뷰는 자식 프로세스에서 돈다. 공유 메모리가 겹쳐 세어지므로 메모리 합계는 실제보다 크다.
+family() { ps -o pid= --ppid "$pid" -p "$pid"; }
+cpu() { local sum=0 p; for p in $(family); do sum=$((sum + $(awk '{print $14+$15}' "/proc/$p/stat"))); done; echo "$sum"; }
+rss=$(ps -o rss= -p "$(family | paste -sd, | tr -d ' ')" | awk '{s+=$1} END {print int(s/1024)}')
+before=$(cpu); sleep 10; after=$(cpu)
+echo "메모리 합계 ${rss}MB, 유휴 CPU $(awk "BEGIN {printf \"%.1f\", ($after-$before)/10}")%"
+echo "통과"

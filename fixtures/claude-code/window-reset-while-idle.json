@@ -1,0 +1,52 @@
+{
+  "description": "측정 뒤 도구를 쓰지 않는 동안 5시간 창이 리셋된 경우. 지난 창의 사용률은 더 이상 유효하지 않으므로 null로 바꾼다",
+  "provenance": "docs-derived",
+  "now": 1738425660,
+  "observedAt": 1738420000,
+  "input": {
+    "session_id": "00000000-0000-0000-0000-000000000000",
+    "cwd": "/example/project",
+    "model": {
+      "id": "claude-example",
+      "display_name": "Example"
+    },
+    "rate_limits": {
+      "five_hour": {
+        "used_percentage": 23.5,
+        "resets_at": 1738425600
+      },
+      "seven_day": {
+        "used_percentage": 41.2,
+        "resets_at": 1738857600
+      }
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "statusline",
+    "status": "stale",
+    "reason": "window_reset",
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "five_hour",
+        "group": null,
+        "windowMinutes": 300,
+        "usedPercent": null,
+        "resetsAt": null,
+        "disabled": false
+      },
+      {
+        "id": "seven_day",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 41.2,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}

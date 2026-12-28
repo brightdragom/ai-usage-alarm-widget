@@ -1,0 +1,27 @@
+/* 바탕화면이 비치는 창이므로 가장 읽기 어려운 배경에서 본다: 밝은 위젯은 어두운 배경, 어두운 위젯은 밝은 배경. */
+body:has(.gallery) {
+  background: #000;
+}
+
+body:has(.gallery.dark) {
+  background: #fff;
+  color: #000;
+}
+
+.gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 16px;
+  color: #fff;
+}
+
+.gallery.dark {
+  color: #000;
+}
+
+.sample {
+  margin: 0;
+  font-size: 11px;
+}

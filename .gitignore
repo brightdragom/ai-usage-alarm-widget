@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+.env
+.env.*
+*.local
+.claude/settings.local.json
+.DS_Store
+.toolchain/
+src-tauri/gen/
+
+# scripts/build-bridge.cjs가 만든다
+/src-tauri/binaries/

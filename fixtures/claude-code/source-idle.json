@@ -1,0 +1,52 @@
+{
+  "description": "리셋 전이지만 측정한 지 15분이 넘은 경우. 값은 유지하고 stale로 표시한다",
+  "provenance": "docs-derived",
+  "now": 1738421800,
+  "observedAt": 1738420000,
+  "input": {
+    "session_id": "00000000-0000-0000-0000-000000000000",
+    "cwd": "/example/project",
+    "model": {
+      "id": "claude-example",
+      "display_name": "Example"
+    },
+    "rate_limits": {
+      "five_hour": {
+        "used_percentage": 23.5,
+        "resets_at": 1738425600
+      },
+      "seven_day": {
+        "used_percentage": 41.2,
+        "resets_at": 1738857600
+      }
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "statusline",
+    "status": "stale",
+    "reason": "source_idle",
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "five_hour",
+        "group": null,
+        "windowMinutes": 300,
+        "usedPercent": 23.5,
+        "resetsAt": 1738425600,
+        "disabled": false
+      },
+      {
+        "id": "seven_day",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 41.2,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}

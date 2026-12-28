@@ -1,0 +1,48 @@
+// 릴리스 빌드의 Windows에서 콘솔 창이 함께 뜨지 않게 한다.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod commands;
+mod notify;
+mod tray;
+mod window;
+
+use tauri::{Manager, RunEvent};
+use tauri_plugin_autostart::MacosLauncher;
+
+fn main() -> tauri::Result<()> {
+    tauri::Builder::default()
+        // 다른 플러그인보다 먼저 등록해야 두 번째 실행이 바로 끝난다.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::raise(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshots,
+            commands::get_history,
+            commands::refresh,
+            commands::get_settings,
+            commands::update_settings,
+            commands::set_api_key,
+            commands::delete_api_key,
+            commands::get_autostart,
+            commands::set_autostart,
+            commands::get_connection,
+            commands::set_connected,
+            commands::open_settings,
+            commands::fit_widget,
+        ])
+        .setup(app::setup)
+        .on_window_event(window::on_event)
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<app::App>().save_settings();
+            }
+        });
+    Ok(())
+}

@@ -1,0 +1,32 @@
+{
+  "description": "요청이 많아 거절됐다",
+  "provenance": "docs-derived",
+  "now": 1738420000,
+  "observedAt": 1738420000,
+  "input": {
+    "budget": null,
+    "responses": [
+      {
+        "status": 429,
+        "body": {
+          "type": "error",
+          "error": {
+            "type": "rate_limit_error",
+            "message": "Too many requests"
+          }
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-api",
+    "plan": null,
+    "source": "admin-api",
+    "status": "error",
+    "reason": "rate_limited",
+    "observedAt": null,
+    "windows": [],
+    "credits": null
+  }
+}

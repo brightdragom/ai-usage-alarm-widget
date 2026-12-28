@@ -1,0 +1,51 @@
+{
+  "description": "회사 게이트웨이의 지출 한도. 추정 지출이며 사용률이 100을 넘을 수 있다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "session_id": "00000000-0000-0000-0000-000000000000",
+    "cwd": "/example/project",
+    "model": {
+      "id": "claude-example",
+      "display_name": "Example"
+    },
+    "rate_limits": {
+      "spend_limit": {
+        "used_percentage": 104.0,
+        "resets_at": 1740787200,
+        "used_usd": 520.0,
+        "limit_usd": 500,
+        "period": "monthly"
+      }
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "statusline",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "spend_limit",
+        "group": null,
+        "windowMinutes": null,
+        "usedPercent": 104.0,
+        "resetsAt": 1740787200,
+        "disabled": false
+      }
+    ],
+    "credits": {
+      "unit": "usd",
+      "used": "520",
+      "limit": "500",
+      "balance": null,
+      "unlimited": false,
+      "estimated": true,
+      "period": "monthly"
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "description": "로그인은 되어 있지만 Claude Code가 플랜 사용량을 받아오지 못한 경우",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "auth": {
+      "loggedIn": true,
+      "authMethod": "claude.ai",
+      "apiProvider": "firstParty",
+      "email": "developer@example.com",
+      "orgId": "org-example",
+      "orgName": "Example",
+      "subscriptionType": "pro"
+    },
+    "usage": [
+      {
+        "type": "system",
+        "subtype": "init",
+        "apiKeySource": "none",
+        "claude_code_version": "2.1.358",
+        "cwd": "/example/project"
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "model": "<synthetic>",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "(생략)"
+            }
+          ]
+        },
+        "usage_report": {
+          "session": {
+            "total_cost_usd": 0
+          },
+          "rate_limits": null
+        }
+      },
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "total_cost_usd": 0,
+        "num_turns": 0
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": "pro",
+    "source": "cli",
+    "status": "error",
+    "reason": "poll_failed",
+    "observedAt": null,
+    "windows": [],
+    "credits": null
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "size": "medium",
+  "theme": "system",
+  "alwaysOnTop": true,
+  "visible": true,
+  "pollIntervalSecs": 300,
+  "alertPercents": [80, 95],
+  "hiddenProviders": ["antigravity"],
+  "programs": { "codex": "/opt/codex/bin/codex" },
+  "apiBudgets": { "openai-api": 100, "claude-api": null },
+  "position": { "monitor": "Display 1", "x": 1200, "y": 24 }
+}

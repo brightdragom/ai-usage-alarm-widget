@@ -1,0 +1,81 @@
+{
+  "description": "조직이 개인별 월 지출 한도를 둔 경우. 기간 창은 없고 남은 비율이 온다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "id": 2,
+    "result": {
+      "ordinaryUsageAllowed": true,
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "normalModelSlug": null,
+        "primary": null,
+        "secondary": null,
+        "credits": null,
+        "individualLimit": {
+          "unit": "usd",
+          "limit": "200.00",
+          "used": "58.10",
+          "remainingPercent": 71,
+          "resetsAt": 1740787200
+        },
+        "spendControlReached": false,
+        "planType": "business",
+        "rateLimitReachedType": null
+      },
+      "rateLimitsByLimitId": {
+        "codex": {
+          "limitId": "codex",
+          "limitName": null,
+          "normalModelSlug": null,
+          "primary": null,
+          "secondary": null,
+          "credits": null,
+          "individualLimit": {
+            "unit": "usd",
+            "limit": "200.00",
+            "used": "58.10",
+            "remainingPercent": 71,
+            "resetsAt": 1740787200
+          },
+          "spendControlReached": false,
+          "planType": "business",
+          "rateLimitReachedType": null
+        }
+      },
+      "rateLimitResetCredits": null,
+      "accountId": "acct-example",
+      "rateLimitUpsell": null
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "codex",
+    "plan": "business",
+    "source": "cli",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "codex:spend_limit",
+        "group": null,
+        "windowMinutes": null,
+        "usedPercent": 29,
+        "resetsAt": 1740787200,
+        "disabled": false
+      }
+    ],
+    "credits": {
+      "unit": "usd",
+      "used": "58.10",
+      "limit": "200.00",
+      "balance": null,
+      "unlimited": false,
+      "estimated": false,
+      "period": "monthly"
+    }
+  }
+}

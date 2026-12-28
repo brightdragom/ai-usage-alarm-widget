@@ -1,0 +1,50 @@
+{
+  "description": "구독이 아닌 인증(API 키)이라 usage_report가 없는 경우. usage가 빠지는 것은 실제로 확인했고 auth 값은 추정이다. 오류가 아니라 지원하지 않는 플랜이다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "auth": {
+      "loggedIn": true,
+      "authMethod": "api_key",
+      "apiProvider": "firstParty",
+      "email": "developer@example.com",
+      "orgId": "org-example",
+      "orgName": "Example",
+      "subscriptionType": null
+    },
+    "usage": [
+      {
+        "type": "system",
+        "subtype": "init",
+        "apiKeySource": "none",
+        "claude_code_version": "2.1.358",
+        "cwd": "/example/project"
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "model": "<synthetic>",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "(생략)"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "cli",
+    "status": "unavailable",
+    "reason": "plan_unsupported",
+    "observedAt": null,
+    "windows": [],
+    "credits": null
+  }
+}

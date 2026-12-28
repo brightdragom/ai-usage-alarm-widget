@@ -1,0 +1,101 @@
+{
+  "description": "두 창과 크레딧 잔액이 모두 있는 경우. accountId는 버린다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "id": 2,
+    "result": {
+      "ordinaryUsageAllowed": true,
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "normalModelSlug": null,
+        "primary": {
+          "usedPercent": 34,
+          "windowDurationMins": 300,
+          "resetsAt": 1738425600
+        },
+        "secondary": {
+          "usedPercent": 12,
+          "windowDurationMins": 10080,
+          "resetsAt": 1738857600
+        },
+        "credits": {
+          "hasCredits": true,
+          "unlimited": false,
+          "balance": "18.40"
+        },
+        "individualLimit": null,
+        "spendControlReached": null,
+        "planType": "plus",
+        "rateLimitReachedType": null
+      },
+      "rateLimitsByLimitId": {
+        "codex": {
+          "limitId": "codex",
+          "limitName": null,
+          "normalModelSlug": null,
+          "primary": {
+            "usedPercent": 34,
+            "windowDurationMins": 300,
+            "resetsAt": 1738425600
+          },
+          "secondary": {
+            "usedPercent": 12,
+            "windowDurationMins": 10080,
+            "resetsAt": 1738857600
+          },
+          "credits": {
+            "hasCredits": true,
+            "unlimited": false,
+            "balance": "18.40"
+          },
+          "individualLimit": null,
+          "spendControlReached": null,
+          "planType": "plus",
+          "rateLimitReachedType": null
+        }
+      },
+      "rateLimitResetCredits": null,
+      "accountId": "acct-example",
+      "rateLimitUpsell": null
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "codex",
+    "plan": "plus",
+    "source": "cli",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "codex:300",
+        "group": null,
+        "windowMinutes": 300,
+        "usedPercent": 34,
+        "resetsAt": 1738425600,
+        "disabled": false
+      },
+      {
+        "id": "codex:10080",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 12,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": {
+      "unit": "credit",
+      "used": null,
+      "limit": null,
+      "balance": "18.40",
+      "unlimited": false,
+      "estimated": false,
+      "period": null
+    }
+  }
+}

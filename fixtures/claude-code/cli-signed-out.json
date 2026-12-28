@@ -1,0 +1,25 @@
+{
+  "description": "로그인하지 않은 경우. auth status가 종료 코드 1과 함께 이 JSON을 낸다. 이때는 /usage를 부르지 않는다",
+  "provenance": "captured",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "auth": {
+      "loggedIn": false,
+      "authMethod": "none",
+      "apiProvider": "firstParty"
+    },
+    "usage": null
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "cli",
+    "status": "unavailable",
+    "reason": "not_signed_in",
+    "observedAt": null,
+    "windows": [],
+    "credits": null
+  }
+}

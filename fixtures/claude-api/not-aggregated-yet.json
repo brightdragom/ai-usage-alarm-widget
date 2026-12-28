@@ -1,0 +1,31 @@
+{
+  "description": "집계가 없으면 0달러가 아니라 아직 모르는 것이다",
+  "provenance": "docs-derived",
+  "now": 1738420000,
+  "observedAt": 1738420000,
+  "input": {
+    "budget": 50,
+    "responses": [
+      {
+        "status": 200,
+        "body": {
+          "data": [],
+          "has_more": false,
+          "next_page": null,
+          "data_refreshed_at": null
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-api",
+    "plan": null,
+    "source": "admin-api",
+    "status": "unavailable",
+    "reason": "no_data_yet",
+    "observedAt": null,
+    "windows": [],
+    "credits": null
+  }
+}

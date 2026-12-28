@@ -1,0 +1,70 @@
+import type { HistoryPoint, HistorySeries, UsageWindow } from "../usage/contract";
+
+const DAY = 24 * 60 * 60;
+/** 폴링이 몇 번 빠진 정도는 잇고, 이보다 길게 비면 선을 끊는다. */
+const MAX_GAP = 20 * 60;
+const SAME_PERIOD = 60;
+
+export interface Trend {
+  start: number;
+  end: number;
+  /** 이어서 그릴 수 있는 측정값 묶음. 리셋과 긴 공백에서 나뉜다. */
+  segments: HistoryPoint[][];
+  resets: number[];
+  /** 마지막 측정에서 예측 끝점까지. */
+  forecast: { from: HistoryPoint; at: number; percent: number; exhausts: boolean } | null;
+}
+
+const MONTH = 31 * DAY;
+
+/** 하루 안에 리셋되는 한도는 24시간, 월 예산은 한 달, 나머지는 7일을 보여준다. */
+export function trendSpan({ id, windowMinutes }: UsageWindow): number {
+  if (id === "monthly_budget") return MONTH;
+  return windowMinutes !== null && windowMinutes * 60 < DAY ? DAY : 7 * DAY;
+}
+
+const samePeriod = (a: HistoryPoint, b: HistoryPoint) =>
+  a.resetsAt === b.resetsAt ||
+  (a.resetsAt !== null && b.resetsAt !== null && Math.abs(a.resetsAt - b.resetsAt) <= SAME_PERIOD);
+
+export function buildTrend({ points, forecast }: HistorySeries, span: number, now: number): Trend {
+  // 이력은 폭에 맞춰 솎아서 오므로 간격이 span에 비례해 넓어진다.
+  // 비용 API의 집계는 하루까지 늦을 수 있어 그동안은 이어서 그린다.
+  const maxGap = span === MONTH ? DAY : Math.max(MAX_GAP, span / 60);
+  const segments: HistoryPoint[][] = [];
+  const resets: number[] = [];
+  let previous: HistoryPoint | undefined;
+  for (const point of points) {
+    const segment = segments.at(-1);
+    if (previous && segment && samePeriod(previous, point) && point.observedAt - previous.observedAt <= maxGap) {
+      segment.push(point);
+    } else {
+      segments.push([point]);
+    }
+    if (previous && !samePeriod(previous, point)) {
+      // 예고된 시각보다 일찍 리셋되는 경우도 있다. 두 측정 사이를 벗어나지 않게 한다.
+      resets.push(Math.min(previous.resetsAt ?? point.observedAt, point.observedAt));
+    }
+    previous = point;
+  }
+
+  const at = forecast?.exhaustsAt ?? previous?.resetsAt;
+  const line =
+    forecast && previous && at
+      ? {
+          from: previous,
+          at,
+          percent: forecast.exhaustsAt === null ? forecast.percentAtReset : 100,
+          exhausts: forecast.exhaustsAt !== null,
+        }
+      : null;
+  return { start: now - span, end: Math.max(now, line?.at ?? now), segments, resets, forecast: line };
+}
+
+export function nearestPoint(trend: Trend, at: number): HistoryPoint | undefined {
+  const distance = (point: HistoryPoint) => Math.abs(point.observedAt - at);
+  return trend.segments.flat().reduce<HistoryPoint | undefined>(
+    (best, point) => (best === undefined || distance(point) < distance(best) ? point : best),
+    undefined,
+  );
+}

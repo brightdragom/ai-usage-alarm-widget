@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "provider": "codex",
+  "plan": null,
+  "source": "cli",
+  "status": "unavailable",
+  "reason": "not_installed",
+  "observedAt": null,
+  "windows": [],
+  "credits": null
+}

@@ -1,0 +1,93 @@
+//! 앱의 상태와 설정 변경.
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+use tauri::{AppHandle, Emitter, Manager};
+use usage_core::{Config, Event, Monitor, Settings};
+
+use crate::{notify, tray, window};
+
+pub const USAGE_CHANGED: &str = "usage-changed";
+pub const SETTINGS_CHANGED: &str = "settings-changed";
+
+pub struct App {
+    data_dir: PathBuf,
+    settings: Mutex<Settings>,
+    monitor: OnceLock<Monitor>,
+}
+
+impl App {
+    pub fn settings(&self) -> MutexGuard<'_, Settings> {
+        self.settings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 앱이 시작하는 짧은 동안에는 `None`이다.
+    pub fn monitor(&self) -> Option<&Monitor> {
+        self.monitor.get()
+    }
+
+    pub fn save_settings(&self) {
+        if let Err(error) = self.settings().save(&self.data_dir) {
+            eprintln!("설정을 저장하지 못함: {error}");
+        }
+    }
+}
+
+pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    let config = Config::from_env()?;
+    let settings = Settings::load(&config.data_dir).unwrap_or_else(|error| {
+        eprintln!("설정을 읽지 못해 기본값으로 시작함: {error}");
+        Settings::default()
+    });
+    app.manage(App {
+        data_dir: config.data_dir.clone(),
+        settings: Mutex::new(settings.clone()),
+        monitor: OnceLock::new(),
+    });
+
+    let handle = app.handle();
+    tray::create(handle)?;
+    window::apply(handle, &settings);
+    window::follow_position(handle);
+
+    let events = handle.clone();
+    let monitor = Monitor::start(config, &settings, move |event| match event {
+        Event::Changed => {
+            tray::update(&events);
+            let _ = events.emit(USAGE_CHANGED, ());
+        }
+        Event::Alert(alert) => notify::show(&events, &alert),
+    })?;
+    if app.state::<App>().monitor.set(monitor).is_err() {
+        return Err(io::Error::other("setup이 두 번 실행됨").into());
+    }
+    Ok(())
+}
+
+/// 설정을 바꾸고 저장한 뒤 창, 트레이, 조회에 모두 반영한다.
+pub fn update_settings(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Settings {
+    let state = app.state::<App>();
+    let settings = {
+        let mut settings = state.settings();
+        change(&mut settings);
+        *settings = settings.clone().sanitized();
+        settings.clone()
+    };
+    state.save_settings();
+    window::apply(app, &settings);
+    if let Some(monitor) = state.monitor() {
+        monitor.apply(&settings);
+    }
+    tray::update(app);
+    let _ = app.emit(SETTINGS_CHANGED, &settings);
+    settings
+}
+
+pub fn set_visible(app: &AppHandle, visible: bool) {
+    update_settings(app, |settings| settings.visible = visible);
+}

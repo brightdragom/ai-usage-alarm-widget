@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UsageSnapshot",
+  "description": "도구 하나의 사용량을 한 번 측정한 결과. 모르는 값은 0이 아니라 null이다. 시각은 모두 유닉스 초(UTC).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "provider",
+    "plan",
+    "source",
+    "status",
+    "reason",
+    "observedAt",
+    "windows",
+    "credits"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "provider": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "claude-code, codex, antigravity 등"
+    },
+    "plan": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "도구가 알려준 플랜 이름 그대로"
+    },
+    "source": {
+      "enum": [
+        "statusline",
+        "cli",
+        "admin-api"
+      ]
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "stale",
+        "unavailable",
+        "error"
+      ],
+      "description": "ok: 최신. stale: 값은 있으나 오래됐거나 리셋됨. unavailable: 사용자가 조치해야 값이 생김. error: 조회나 해석 실패"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "no_data_yet",
+        "not_installed",
+        "not_signed_in",
+        "cli_outdated",
+        "plan_unsupported",
+        "permission_denied",
+        "source_idle",
+        "window_reset",
+        "poll_failed",
+        "parse_failed",
+        "rate_limited",
+        null
+      ],
+      "description": "ok일 때만 null"
+    },
+    "observedAt": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1000000000,
+      "description": "도구가 이 값을 내놓은 시각. 우리가 파일을 읽은 시각이 아니다"
+    },
+    "windows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "group",
+          "windowMinutes",
+          "usedPercent",
+          "resetsAt",
+          "disabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "이력을 잇는 키. 표시 이름이 바뀌어도 유지한다"
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "모델군 등 묶음 이름. 없으면 null"
+          },
+          "windowMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "300=5시간, 10080=7일. 모르면 null"
+          },
+          "usedPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "소수 둘째 자리로 반올림. 지출 한도는 100을 넘을 수 있다"
+          },
+          "resetsAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1000000000
+          },
+          "disabled": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "credits": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "used",
+        "limit",
+        "balance",
+        "unlimited",
+        "estimated",
+        "period"
+      ],
+      "properties": {
+        "unit": {
+          "enum": [
+            "usd",
+            "credit"
+          ]
+        },
+        "used": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "description": "금액은 오차를 피하려고 10진 문자열로 둔다"
+        },
+        "limit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]+(\\.[0-9]+)?$"
+        },
+        "balance": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+        },
+        "unlimited": {
+          "type": "boolean"
+        },
+        "estimated": {
+          "type": "boolean",
+          "description": "청구액이 아닌 추정치면 true"
+        },
+        "period": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "daily",
+            "weekly",
+            "monthly",
+            null
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "type": "null"
+          },
+          "observedAt": {
+            "type": "integer"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "stale"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "observedAt": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unavailable"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "windows": {
+            "maxItems": 0
+          },
+          "credits": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[
+  {
+    "windowId": "five_hour",
+    "points": [
+      { "observedAt": 1738416000, "usedPercent": 97.5, "resetsAt": 1738416600 },
+      { "observedAt": 1738416900, "usedPercent": 1, "resetsAt": 1738434600 }
+    ],
+    "forecast": { "exhaustsAt": 1738430000, "percentAtReset": 100 }
+  },
+  {
+    "windowId": "spend_limit",
+    "points": [{ "observedAt": 1738416900, "usedPercent": 104, "resetsAt": null }],
+    "forecast": null
+  }
+]

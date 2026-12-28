@@ -1,0 +1,98 @@
+import { useCallback, useState } from "react";
+import { useClock } from "../usage/clock";
+import type { Size, UsageSnapshot, UsageWindow } from "../usage/contract";
+import { ageText, creditsText, nextStep, providerName, reasonText } from "../usage/format";
+import { useLive } from "../usage/live";
+import { activeWindows, tightest } from "../usage/severity";
+import type { Source } from "../usage/source";
+import { TrendChart } from "./TrendChart";
+import { trendSpan } from "./trend";
+import { Countdown, UsageRow } from "./UsageRow";
+
+export function ProviderCard({ snapshot, size }: { snapshot: UsageSnapshot; size: Size }) {
+  const { provider, plan, status, reason, observedAt } = snapshot;
+  const windows = activeWindows(snapshot);
+  const name = providerName(provider);
+  const step = reason === null ? null : nextStep(provider, reason);
+  const spending = creditsText(snapshot);
+  const tight = tightest(windows);
+
+  return (
+    <section className={`card ${status}`} aria-label={name}>
+      <header>
+        <span className={`identity ${provider}`} aria-hidden="true" />
+        <h2>{name}</h2>
+        {size !== "small" && plan !== null && <span className="plan">{plan}</span>}
+        <span className="aside">
+          {/* 작은 크기에서는 최신 값의 측정 시각 대신 리셋까지 남은 시간을 보여준다. 오래된 값은 어느 크기에서든 알린다. */}
+          {size === "small" && status === "ok"
+            ? tight?.resetsAt && <Countdown resetsAt={tight.resetsAt} />
+            : observedAt !== null && <Age observedAt={observedAt} />}
+        </span>
+      </header>
+      {reason !== null && (
+        <p className="reason">
+          {reasonText(provider, reason)}
+          {step !== null && <span className="step">{step}</span>}
+        </p>
+      )}
+      {size === "small" && tight && (
+        <div className="window">
+          <UsageRow usageWindow={tight} countdown={false} />
+        </div>
+      )}
+      {size === "medium" && tight && <SelectableWindows snapshot={snapshot} windows={windows} initial={tight.id} />}
+      {size === "large" && windows.map((window) => <DetailedWindow key={window.id} snapshot={snapshot} window={window} />)}
+      {(size !== "small" || !tight) && spending !== "" && <p className="credits">{spending}</p>}
+    </section>
+  );
+}
+
+/** 한도를 고르면 그 한도의 추이를 보여준다. 처음에는 가장 빠듯한 한도를 따라간다. */
+function SelectableWindows({ snapshot, windows, initial }: { snapshot: UsageSnapshot; windows: UsageWindow[]; initial: string }) {
+  const [chosen, setChosen] = useState<string>();
+  const selected = windows.find(({ id }) => id === chosen) ?? windows.find(({ id }) => id === initial);
+  return (
+    <>
+      {windows.map((window) =>
+        windows.length === 1 ? (
+          <div key={window.id} className="window">
+            <UsageRow usageWindow={window} />
+          </div>
+        ) : (
+          <button
+            key={window.id}
+            type="button"
+            className="window"
+            aria-pressed={window.id === selected?.id}
+            onClick={() => setChosen(window.id)}
+          >
+            <UsageRow usageWindow={window} />
+          </button>
+        ),
+      )}
+      {selected && <WindowTrend snapshot={snapshot} window={selected} />}
+    </>
+  );
+}
+
+function DetailedWindow({ snapshot, window }: { snapshot: UsageSnapshot; window: UsageWindow }) {
+  return (
+    <div className="window">
+      <UsageRow usageWindow={window} />
+      <WindowTrend snapshot={snapshot} window={window} />
+    </div>
+  );
+}
+
+function WindowTrend({ snapshot: { provider }, window }: { snapshot: UsageSnapshot; window: UsageWindow }) {
+  const span = trendSpan(window);
+  const history = useLive(useCallback((source: Source) => source.history(provider, span), [provider, span]));
+  if (history.kind === "loading") return <div className="trend-loading" />;
+  const series = history.kind === "ready" ? history.value.find(({ windowId }) => windowId === window.id) : undefined;
+  return <TrendChart usageWindow={window} series={series} />;
+}
+
+function Age({ observedAt }: { observedAt: number }) {
+  return <span className="age">{useClock((now) => ageText(now - observedAt))}</span>;
+}

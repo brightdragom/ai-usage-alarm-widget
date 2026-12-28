@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "provider": "antigravity",
+  "plan": null,
+  "source": "cli",
+  "status": "error",
+  "reason": "parse_failed",
+  "observedAt": 1782763652,
+  "windows": [
+    {
+      "id": "gemini-weekly",
+      "group": "gemini",
+      "windowMinutes": 10080,
+      "usedPercent": 6.22,
+      "resetsAt": 1783324232,
+      "disabled": false
+    }
+  ],
+  "credits": null
+}

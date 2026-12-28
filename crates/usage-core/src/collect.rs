@@ -1,0 +1,435 @@
+//! 설치된 CLI를 실행해 현재 사용량을 가져온다.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{env, fs, io};
+
+use crate::api;
+use crate::locate::Locator;
+use crate::process::{Output, Process, ProcessError};
+use crate::provider::{Provider, antigravity, claude_code, codex};
+use crate::secret::{self, ApiKey};
+use crate::settings::Settings;
+use crate::snapshot::{Reason, Source, UsageSnapshot};
+
+/// `src-tauri/tauri.conf.json`의 identifier와 같아야 한다.
+const APP_ID: &str = "dev.ai-usage-widget.desktop";
+const DATA_DIR_ENV: &str = "AI_USAGE_WIDGET_DATA_DIR";
+const CLIENT_NAME: &str = "ai-usage-widget";
+
+/// 스냅샷과 이력을 두는 폴더. 앱과 `usage-bridge`가 함께 쓴다.
+pub fn data_dir() -> Option<PathBuf> {
+    env::var_os(DATA_DIR_ENV)
+        .map(PathBuf::from)
+        .or_else(|| dirs::data_local_dir().map(|dir| dir.join(APP_ID)))
+}
+
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs().cast_signed())
+}
+
+#[derive(Clone)]
+pub struct Config {
+    /// 사용자가 지정한 실행 파일. 없으면 자동으로 찾는다.
+    pub programs: Vec<(Provider, PathBuf)>,
+    pub data_dir: PathBuf,
+    pub timeout: Duration,
+    pub now: fn() -> i64,
+    /// 키를 등록한 API와 월 예산.
+    budgets: Vec<(Provider, Option<f64>)>,
+    pub(crate) api_key: fn(Provider) -> Option<ApiKey>,
+    pub(crate) api_base: Option<String>,
+    pub(crate) locator: Locator,
+}
+
+impl Config {
+    pub fn from_env() -> io::Result<Self> {
+        let data_dir = data_dir()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "데이터 폴더를 찾을 수 없음"))?;
+        Ok(Self {
+            programs: Vec::new(),
+            data_dir,
+            // agy는 시작할 때 네트워크를 여러 번 거쳐 느릴 수 있다.
+            timeout: Duration::from_secs(60),
+            now: unix_now,
+            budgets: Vec::new(),
+            api_key: secret::read,
+            api_base: None,
+            locator: Locator::from_env(),
+        })
+    }
+
+    /// 조회에 영향을 주는 설정을 반영하고, 조회 방법이 달라진 도구를 돌려준다.
+    pub(crate) fn apply(&mut self, settings: &Settings) -> Vec<Provider> {
+        let before = Provider::ALL.map(|provider| self.source(provider));
+        self.programs = by_provider(&settings.programs);
+        self.budgets = by_provider(&settings.api_budgets);
+        Provider::ALL
+            .into_iter()
+            .zip(before)
+            .filter(|(provider, before)| self.source(*provider) != *before)
+            .map(|(provider, _)| provider)
+            .collect()
+    }
+
+    fn source(&self, provider: Provider) -> (Option<PathBuf>, Option<Option<f64>>) {
+        let program = self.programs.iter().find(|(id, _)| *id == provider);
+        let budget = self.budgets.iter().find(|(id, _)| *id == provider);
+        (
+            program.map(|(_, path)| path.clone()),
+            budget.map(|(_, budget)| *budget),
+        )
+    }
+
+    fn program(&self, provider: Provider) -> Option<PathBuf> {
+        let name = match provider {
+            Provider::ClaudeCode => "claude",
+            Provider::Codex => "codex",
+            Provider::Antigravity => "agy",
+            Provider::OpenAiApi | Provider::ClaudeApi => return None,
+        };
+        self.programs
+            .iter()
+            .find(|(configured, _)| *configured == provider)
+            .map(|(_, path)| path.clone())
+            .or_else(|| self.locator.find(name))
+    }
+
+    fn spawn(
+        &self,
+        program: &Path,
+        configure: impl FnOnce(&mut Command),
+    ) -> Result<Process, ProcessError> {
+        // 빈 폴더에서 실행한다. 사용자의 프로젝트 설정을 읽지 않고, 실행할 때마다 새 폴더가 생기지도 않는다.
+        let work_dir = self.data_dir.join("workdir");
+        fs::create_dir_all(&work_dir)?;
+        let search_path = self.locator.search_path(program);
+        Process::spawn(program, &search_path, &work_dir, self.timeout, configure)
+    }
+}
+
+/// 설치된 도구를 동시에 조회한다. 한 도구가 느리거나 실패해도 다른 결과에 영향을 주지 않는다.
+pub fn collect_all(config: &Config) -> Vec<UsageSnapshot> {
+    thread::scope(|scope| {
+        Provider::TOOLS
+            .map(|provider| (provider, scope.spawn(move || poll(config, provider))))
+            .into_iter()
+            .map(|(provider, task)| task.join().unwrap_or_else(|_| crashed(provider)))
+            .collect()
+    })
+}
+
+/// 도구 하나를 조회한다. 해석 중에 패닉이 나도 호출한 쪽까지 번지지 않는다.
+pub fn collect(config: &Config, provider: Provider) -> UsageSnapshot {
+    thread::scope(|scope| scope.spawn(|| poll(config, provider)).join())
+        .unwrap_or_else(|_| crashed(provider))
+}
+
+fn crashed(provider: Provider) -> UsageSnapshot {
+    failed(provider, Reason::PollFailed)
+}
+
+fn poll(config: &Config, provider: Provider) -> UsageSnapshot {
+    if provider.is_api() {
+        return poll_api(config, provider);
+    }
+    let Some(program) = config.program(provider) else {
+        return failed(provider, Reason::NotInstalled);
+    };
+    match provider {
+        Provider::ClaudeCode => poll_claude_code(config, &program),
+        Provider::Codex => poll_codex(config, &program),
+        Provider::Antigravity => poll_antigravity(config, &program),
+        Provider::OpenAiApi | Provider::ClaudeApi => return poll_api(config, provider),
+    }
+    .unwrap_or_else(|error| failed(provider, reason(error)))
+}
+
+fn failed(provider: Provider, reason: Reason) -> UsageSnapshot {
+    UsageSnapshot::failed(provider, Source::Cli, reason)
+}
+
+fn reason(error: ProcessError) -> Reason {
+    match error {
+        ProcessError::NotFound => Reason::NotInstalled,
+        ProcessError::PermissionDenied => Reason::PermissionDenied,
+        ProcessError::OutputTooLarge => Reason::ParseFailed,
+        ProcessError::TimedOut | ProcessError::Io => Reason::PollFailed,
+    }
+}
+
+fn poll_claude_code(config: &Config, program: &Path) -> Result<UsageSnapshot, ProcessError> {
+    let run = |args: &[&str]| -> Result<Output, ProcessError> {
+        config
+            .spawn(program, |command| {
+                // API 키가 있으면 Claude Code가 구독 대신 키를 써서 플랜 한도가 나오지 않는다.
+                command
+                    .args(args)
+                    .env_remove("ANTHROPIC_API_KEY")
+                    .env_remove("ANTHROPIC_AUTH_TOKEN");
+            })?
+            .finish()
+    };
+
+    // 로그아웃 상태면 종료 코드가 1이지만 JSON은 그대로 나온다.
+    let output = run(&["auth", "status", "--json"])?;
+    let Some(auth) = claude_code::Auth::parse(&output.stdout) else {
+        return Ok(failed(Provider::ClaudeCode, unparsed_reason(&output)));
+    };
+    if !auth.is_logged_in() {
+        return Ok(claude_code::signed_out());
+    }
+
+    // 모델을 부르지 않는 명령이라 사용량이 늘지 않는다. 사용자의 훅, 플러그인, MCP 서버는 켜지 않는다.
+    let output = run(&[
+        "-p",
+        "/usage",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--safe-mode",
+        "--strict-mcp-config",
+    ])?;
+    if !output.success {
+        return Ok(failed(Provider::ClaudeCode, unparsed_reason(&output)));
+    }
+    Ok(claude_code::parse_usage(
+        &auth,
+        &output.stdout,
+        (config.now)(),
+    ))
+}
+
+/// 필요한 명령이나 옵션이 없던 버전과 그 밖의 실패를 구분한다.
+fn unparsed_reason(output: &Output) -> Reason {
+    let stderr = output.stderr.to_lowercase();
+    if stderr.contains("unknown option") || stderr.contains("unknown command") {
+        Reason::CliOutdated
+    } else if output.success {
+        Reason::ParseFailed
+    } else {
+        Reason::PollFailed
+    }
+}
+
+fn poll_codex(config: &Config, program: &Path) -> Result<UsageSnapshot, ProcessError> {
+    let mut server = config.spawn(program, |command| {
+        command.arg("app-server");
+    })?;
+    server.write_line(&format!(
+        r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"{CLIENT_NAME}","title":null,"version":"{}"}},"capabilities":null}}}}"#,
+        env!("CARGO_PKG_VERSION")
+    ))?;
+    if wait_for_response(&server, 1)?.is_none() {
+        return Ok(failed(Provider::Codex, Reason::CliOutdated));
+    }
+    server.write_line(r#"{"method":"initialized"}"#)?;
+    server.write_line(r#"{"id":2,"method":"account/rateLimits/read"}"#)?;
+    Ok(match wait_for_response(&server, 2)? {
+        Some(line) => codex::parse_response(&line, (config.now)()),
+        None => failed(Provider::Codex, Reason::PollFailed),
+    })
+}
+
+/// 서버는 요청하지 않은 알림도 보내므로 ID가 맞는 응답만 고른다.
+fn wait_for_response(server: &Process, id: u64) -> Result<Option<String>, ProcessError> {
+    while let Some(line) = server.next_line()? {
+        let matches = serde_json::from_str::<serde_json::Value>(&line)
+            .is_ok_and(|message| message.get("id") == Some(&id.into()));
+        if matches {
+            return Ok(Some(line));
+        }
+    }
+    Ok(None)
+}
+
+/// 이 버전이 모르는 도구는 무시한다.
+fn by_provider<T: Clone>(settings: &BTreeMap<String, T>) -> Vec<(Provider, T)> {
+    let known = |(id, value): (&String, &T)| Some((Provider::from_id(id)?, value.clone()));
+    settings.iter().filter_map(known).collect()
+}
+
+fn poll_api(config: &Config, provider: Provider) -> UsageSnapshot {
+    let Some(key) = (config.api_key)(provider) else {
+        return UsageSnapshot::failed(provider, Source::AdminApi, Reason::NotSignedIn);
+    };
+    let base = config.api_base.as_deref();
+    api::poll(
+        provider,
+        base.unwrap_or(api::default_base(provider)),
+        &key,
+        config.source(provider).1.flatten(),
+        (config.now)(),
+        config.timeout,
+    )
+}
+
+fn poll_antigravity(config: &Config, program: &Path) -> Result<UsageSnapshot, ProcessError> {
+    let output = config
+        .spawn(program, |command| {
+            command
+                .args(["usage", "--json"])
+                .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+        })?
+        .finish()?;
+    Ok(if output.success {
+        antigravity::parse_usage(&output.stdout, (config.now)())
+    } else {
+        antigravity::parse_failure(&output.stderr)
+    })
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use crate::snapshot::Status;
+    use std::os::unix::fs::PermissionsExt;
+
+    const NOW: i64 = 1_738_420_000;
+
+    struct Bench {
+        dir: tempfile::TempDir,
+        config: Config,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let config = Config {
+                programs: Vec::new(),
+                data_dir: dir.path().join("data"),
+                timeout: Duration::from_secs(10),
+                now: || NOW,
+                budgets: Vec::new(),
+                api_key: |_| None,
+                api_base: None,
+                locator: Locator::only(dir.path()),
+            };
+            Self { dir, config }
+        }
+
+        fn install(&self, name: &str, script: &str) {
+            let path = self.dir.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        fn reason(&self, provider: Provider) -> Option<Reason> {
+            collect(&self.config, provider).reason
+        }
+    }
+
+    const SIGNED_IN: &str = r#"{"loggedIn":true,"authMethod":"claude.ai","email":"developer@example.com","subscriptionType":"pro"}"#;
+    const USAGE: &str = r#"{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","group":"session","percent":21,"resets_at":"2025-02-01T16:00:00+00:00","scope":null}]}}}"#;
+
+    #[test]
+    fn missing_tools_are_not_installed() {
+        let bench = Bench::new();
+        let reasons: Vec<_> = collect_all(&bench.config)
+            .into_iter()
+            .map(|s| s.reason)
+            .collect();
+        assert_eq!(reasons, [Some(Reason::NotInstalled); 3]);
+    }
+
+    #[test]
+    fn claude_code_reads_plan_and_usage_without_the_api_key() {
+        let bench = Bench::new();
+        bench.install(
+            "claude",
+            &format!(
+                r#"[ -z "$ANTHROPIC_API_KEY" ] || exit 9
+               case "$1" in auth) echo '{SIGNED_IN}';; -p) echo '{USAGE}';; esac"#
+            ),
+        );
+        let snapshot = collect(&bench.config, Provider::ClaudeCode);
+        assert_eq!(snapshot.status, Status::Ok);
+        assert_eq!(snapshot.plan.as_deref(), Some("pro"));
+        assert_eq!(snapshot.windows[0].used_percent, Some(21.0));
+        assert!(
+            !serde_json::to_string(&snapshot)
+                .unwrap()
+                .contains("example.com")
+        );
+    }
+
+    #[test]
+    fn claude_code_does_not_ask_for_usage_when_signed_out() {
+        let bench = Bench::new();
+        bench.install(
+            "claude",
+            r#"[ "$1" = auth ] || { echo called > ../../usage-called; exit 1; }
+               echo '{"loggedIn":false}'; exit 1"#,
+        );
+        assert_eq!(
+            bench.reason(Provider::ClaudeCode),
+            Some(Reason::NotSignedIn)
+        );
+        assert!(!bench.dir.path().join("usage-called").exists());
+    }
+
+    #[test]
+    fn claude_code_without_the_needed_options_is_outdated() {
+        let bench = Bench::new();
+        bench.install(
+            "claude",
+            &format!(
+                r#"[ "$1" = auth ] && {{ echo '{SIGNED_IN}'; exit 0; }}
+               echo "error: unknown option '--safe-mode'" >&2; exit 1"#
+            ),
+        );
+        assert_eq!(
+            bench.reason(Provider::ClaudeCode),
+            Some(Reason::CliOutdated)
+        );
+    }
+
+    #[test]
+    fn codex_completes_the_handshake_and_skips_notifications() {
+        let bench = Bench::new();
+        bench.install("codex", r#"
+            [ "$1" = app-server ] || exit 9
+            read -r line; case "$line" in *'"initialize"'*) ;; *) exit 9;; esac
+            echo '{"id":1,"result":{}}'
+            echo '{"method":"remoteControl/status/changed","params":{"serverName":"host"}}'
+            read -r line; [ "$line" = '{"method":"initialized"}' ] || exit 9
+            read -r line; case "$line" in *rateLimits/read*) ;; *) exit 9;; esac
+            echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":34,"windowDurationMins":300,"resetsAt":1738425600}}}}'
+            sleep 30"#);
+        let snapshot = collect(&bench.config, Provider::Codex);
+        assert_eq!(snapshot.status, Status::Ok);
+        assert_eq!(snapshot.windows[0].id, "codex:300");
+    }
+
+    #[test]
+    fn a_hanging_tool_does_not_hold_back_the_others() {
+        let mut bench = Bench::new();
+        bench.config.timeout = Duration::from_millis(500);
+        bench.install("codex", "sleep 30");
+        bench.install(
+            "agy",
+            "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+        );
+        let started = std::time::Instant::now();
+        let reasons: Vec<_> = collect_all(&bench.config)
+            .into_iter()
+            .map(|s| s.reason)
+            .collect();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            reasons,
+            [
+                Some(Reason::NotInstalled),
+                Some(Reason::PollFailed),
+                Some(Reason::NotSignedIn)
+            ]
+        );
+    }
+}

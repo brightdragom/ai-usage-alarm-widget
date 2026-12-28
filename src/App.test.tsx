@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { App } from "./App";
+import { devCases, devSettings, devSource } from "./dev/fixtures";
+import { SourceContext } from "./usage/context";
+import type { Settings, UsageSnapshot } from "./usage/contract";
+import type { Source } from "./usage/source";
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(cleanup);
+
+const snapshotOf = (name: string): UsageSnapshot => {
+  const found = devCases.find(([other]) => other === name);
+  if (!found) throw new Error(`${name} 픽스처가 없음`);
+  return found[1];
+};
+
+function show(snapshots: UsageSnapshot[], settings: Partial<Settings> = {}, overrides: Partial<Source> = {}, page: "widget" | "settings" = "widget") {
+  const source = { ...devSource(snapshots, { ...devSettings, ...settings }), ...overrides };
+  render(
+    <SourceContext value={source}>
+      <App page={page} />
+    </SourceContext>,
+  );
+}
+
+test.each(devCases)("%s: 세 크기로 그린다", async (_name, snapshot) => {
+  const expected = snapshot.reason === "not_installed" ? /설치된 도구를 찾지 못했습니다/ : /^(Claude Code|Codex|Antigravity|OpenAI API|Claude API)$/;
+  for (const size of ["small", "medium", "large"] as const) {
+    show([snapshot], { size });
+    // oxlint-disable-next-line no-await-in-loop -- 화면을 하나씩 확인한다
+    expect(await screen.findByText(expected)).toBeTruthy();
+    cleanup();
+  }
+});
+
+test("설치하지 않은 도구는 다른 도구가 있으면 숨긴다", async () => {
+  show([snapshotOf("claude-code/both-windows"), snapshotOf("valid/not-installed")]);
+  expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(1);
+});
+
+test("로그아웃 상태에서는 값 대신 할 일을 보여준다", async () => {
+  show([snapshotOf("codex/not-signed-in")]);
+  expect(await screen.findByText("로그인이 필요합니다")).toBeTruthy();
+  expect(screen.getByText("터미널에서 codex login 실행")).toBeTruthy();
+});
+
+test("작은 크기는 가장 빠듯한 한도만, 오래된 값이면 측정 시각도 보여준다", async () => {
+  show([snapshotOf("claude-code/both-windows")], { size: "small" });
+  expect(await screen.findByText("사용 41%")).toBeTruthy();
+  expect(screen.queryByText("사용 24%")).toBeNull();
+  expect(screen.queryByText(/전 측정/)).toBeNull();
+  cleanup();
+  show([snapshotOf("claude-code/source-idle")], { size: "small" });
+  expect(await screen.findByText(/전 측정/)).toBeTruthy();
+});
+
+test("위험 단계는 글자로도 표시한다", async () => {
+  show([snapshotOf("claude-code/gateway-spend-limit")]);
+  expect(await screen.findByText("위험")).toBeTruthy();
+  expect(screen.getByText("사용 104%")).toBeTruthy();
+});
+
+test("한도를 고르면 그 한도의 추이로 바뀐다", async () => {
+  show([snapshotOf("claude-code/both-windows")]);
+  expect(await screen.findByRole("img", { name: /^7일/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /5시간/ }));
+  expect(await screen.findByRole("img", { name: /^5시간/ })).toBeTruthy();
+});
+
+test("사용량이 바뀌면 다시 읽는다", async () => {
+  const listeners = new Set<() => void>();
+  const snapshots = vi
+    .fn<Source["snapshots"]>()
+    .mockResolvedValueOnce([snapshotOf("claude-code/both-windows")])
+    .mockResolvedValue([snapshotOf("claude-code/gateway-spend-limit")]);
+  show([], {}, {
+    snapshots,
+    onUsageChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  await screen.findByText("사용 41%");
+  for (const listener of listeners) listener();
+  expect(await screen.findByText("사용 104%")).toBeTruthy();
+});
+
+test("불러오지 못하면 이유를 보여주고, 숨기면 아무것도 그리지 않는다", async () => {
+  show([], {}, { snapshots: async () => { throw new Error("연결 끊김"); } });
+  expect((await screen.findByRole("alert")).textContent).toContain("연결 끊김");
+  cleanup();
+  const snapshots = vi.fn<Source["snapshots"]>();
+  const settings = vi.fn<Source["settings"]>().mockResolvedValue({ ...devSettings, visible: false });
+  show([], {}, { snapshots, settings });
+  await waitFor(() => expect(settings).toHaveBeenCalled());
+  expect(screen.queryByRole("main")).toBeNull();
+  expect(snapshots).not.toHaveBeenCalled();
+});
+
+test("설정을 바꾸면 전체 설정을 저장한다", async () => {
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([snapshotOf("codex/not-signed-in")], {}, { updateSettings }, "settings");
+  fireEvent.click(await screen.findByLabelText("Codex"));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, hiddenProviders: ["codex"] });
+  fireEvent.click(screen.getByLabelText("50%"));
+  expect(updateSettings.mock.lastCall?.[0].alertPercents).toEqual([50, 80, 95]);
+
+  const path = screen.getByLabelText("Codex 실행 파일 경로");
+  fireEvent.change(path, { target: { value: " /opt/codex " } });
+  fireEvent.blur(path);
+  expect(updateSettings.mock.lastCall?.[0].programs).toEqual({ codex: "/opt/codex" });
+});
+
+test("statusline 연결 실패를 알리고 상태를 유지한다", async () => {
+  const setConnected = vi.fn<Source["setConnected"]>().mockRejectedValue(new Error("해석할 수 없음"));
+  show([], {}, { setConnected }, "settings");
+  const button = await screen.findByRole("button", { name: "Claude Code에 연결" });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(button);
+  const group = screen.getByRole("group", { name: /터미널에서/ });
+  expect((await within(group).findByRole("alert")).textContent).toContain("해석할 수 없음");
+  expect(screen.getByRole("button", { name: "Claude Code에 연결" })).toBeTruthy();
+});
+
+test("예산이 없는 API는 작은 크기에서도 지출액을 보여준다", async () => {
+  show([snapshotOf("openai-api/no-spend-no-budget")], { size: "small" });
+  expect(await screen.findByText("이번 달 지출 $0")).toBeTruthy();
+});
+
+test("API 키를 등록하면 입력란을 비우고, 예산을 정하고, 지울 수 있다", async () => {
+  const listeners = new Set<(settings: Settings) => void>();
+  const publish = (apiBudgets: Settings["apiBudgets"]) => {
+    const next = { ...devSettings, apiBudgets };
+    act(() => listeners.forEach((listener) => listener(next)));
+    return next;
+  };
+  const setApiKey = vi.fn<Source["setApiKey"]>().mockRejectedValueOnce("키체인이 잠겨 있음").mockImplementation(async (id) => publish({ [id]: null }));
+  const deleteApiKey = vi.fn<Source["deleteApiKey"]>(async () => publish({}));
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([], {}, {
+    setApiKey,
+    deleteApiKey,
+    updateSettings,
+    onSettingsChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  }, "settings");
+
+  const key = await screen.findByLabelText<HTMLInputElement>("OpenAI API Admin 키");
+  expect(key.type).toBe("password");
+  const register = within(key.closest("form") as HTMLElement).getByRole("button", { name: "등록" });
+  expect(register.hasAttribute("disabled")).toBe(true);
+  fireEvent.change(key, { target: { value: "test-key" } });
+  fireEvent.click(register);
+  expect((await screen.findByText(/키체인이 잠겨 있음/)).textContent).toContain("저장하지 못했습니다");
+  fireEvent.click(register);
+
+  const budget = await screen.findByLabelText("OpenAI API 월 예산(달러)");
+  expect(setApiKey).toHaveBeenLastCalledWith("openai-api", "test-key");
+  expect(document.body.innerHTML).not.toContain("test-key");
+  fireEvent.change(budget, { target: { value: "120" } });
+  fireEvent.blur(budget);
+  expect(updateSettings.mock.lastCall?.[0].apiBudgets).toEqual({ "openai-api": 120 });
+
+  fireEvent.click(screen.getByRole("button", { name: "키 삭제" }));
+  expect(await screen.findByLabelText("OpenAI API Admin 키")).toBeTruthy();
+  expect(deleteApiKey).toHaveBeenCalledWith("openai-api");
+});

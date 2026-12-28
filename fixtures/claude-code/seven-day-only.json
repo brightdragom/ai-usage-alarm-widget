@@ -1,0 +1,40 @@
+{
+  "description": "5시간 창만 빠진 경우. 빠진 창을 0%로 만들지 않는다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "session_id": "00000000-0000-0000-0000-000000000000",
+    "cwd": "/example/project",
+    "model": {
+      "id": "claude-example",
+      "display_name": "Example"
+    },
+    "rate_limits": {
+      "seven_day": {
+        "used_percentage": 41.2,
+        "resets_at": 1738857600
+      }
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "statusline",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "seven_day",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 41.2,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}

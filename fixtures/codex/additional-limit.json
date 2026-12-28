@@ -1,0 +1,93 @@
+{
+  "description": "특정 모델에 별도 한도가 있는 경우. 이름이 있는 한도는 group으로 구분한다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "id": 2,
+    "result": {
+      "ordinaryUsageAllowed": true,
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "normalModelSlug": null,
+        "primary": {
+          "usedPercent": 34,
+          "windowDurationMins": 300,
+          "resetsAt": 1738425600
+        },
+        "secondary": null,
+        "credits": null,
+        "individualLimit": null,
+        "spendControlReached": null,
+        "planType": "pro",
+        "rateLimitReachedType": null
+      },
+      "rateLimitsByLimitId": {
+        "codex": {
+          "limitId": "codex",
+          "limitName": null,
+          "normalModelSlug": null,
+          "primary": {
+            "usedPercent": 34,
+            "windowDurationMins": 300,
+            "resetsAt": 1738425600
+          },
+          "secondary": null,
+          "credits": null,
+          "individualLimit": null,
+          "spendControlReached": null,
+          "planType": "pro",
+          "rateLimitReachedType": null
+        },
+        "codex_other": {
+          "limitId": "codex_other",
+          "limitName": "Example Model",
+          "normalModelSlug": null,
+          "primary": {
+            "usedPercent": 70,
+            "windowDurationMins": 300,
+            "resetsAt": 1738425600
+          },
+          "secondary": null,
+          "credits": null,
+          "individualLimit": null,
+          "spendControlReached": null,
+          "planType": "pro",
+          "rateLimitReachedType": null
+        }
+      },
+      "rateLimitResetCredits": null,
+      "accountId": "acct-example",
+      "rateLimitUpsell": null
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "codex",
+    "plan": "pro",
+    "source": "cli",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "codex:300",
+        "group": null,
+        "windowMinutes": 300,
+        "usedPercent": 34,
+        "resetsAt": 1738425600,
+        "disabled": false
+      },
+      {
+        "id": "codex_other:300",
+        "group": "Example Model",
+        "windowMinutes": 300,
+        "usedPercent": 70,
+        "resetsAt": 1738425600,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}

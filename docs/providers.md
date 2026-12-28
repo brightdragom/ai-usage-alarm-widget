@@ -1,0 +1,109 @@
+# 데이터 소스
+
+최종 확인: 2026-12-28. 형식이 바뀌기 쉬우니 어댑터를 수정하기 전에 링크를 다시 확인한다.
+
+## 요약
+
+| 도구 | 소스 | 방식 | 얻는 값 | 상태 |
+|---|---|---|---|---|
+| Claude Code | `claude -p /usage`의 `usage_report` | 폴링 | 5시간, 7일, 모델별 사용률, 리셋, 추가 사용 크레딧 | **실제 값으로 확인** |
+| Claude Code | `statusLine` stdin의 `rate_limits` | 푸시, 보조 | 5시간, 7일 사용률과 리셋 | 문서로 확인. 데스크톱 앱에서는 실행되지 않음 |
+| Codex (ChatGPT 플랜) | `codex app-server`의 `account/rateLimits/read` | 폴링 | 기간별 사용률, 리셋, 크레딧 잔액 | 로그아웃 응답은 실제로, 나머지는 스키마로 확인 |
+| Antigravity (Gemini) | `agy usage --json` | 폴링 | 모델군별 남은 비율, 리셋 | 로그아웃 출력은 실제로 확인. **로그인한 출력은 미확인** |
+| Antigravity (Gemini) | `statusLine` stdin의 `quota` | 푸시, 보조 | 위와 같음 | 문서로 확인 |
+| OpenAI API | `GET /v1/organization/costs` (Admin 키) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
+| Claude API | `GET /v1/organizations/analytics/cost` (Admin 키, 베타) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
+| ChatGPT, Gemini 웹/앱 채팅 | 없음 | - | - | 지원하지 않음 |
+
+## Claude Code
+
+### CLI 조회 (기본)
+
+문서: https://code.claude.com/docs/en/agent-sdk/typescript 의 `SDKUsageReport` (실험적이라 바뀔 수 있다고 적혀 있다)
+
+1. `claude auth status --json`: `loggedIn`, `authMethod`, `subscriptionType`만 읽는다. 이메일과 조직이 함께 나오므로 나머지는 버린다.
+   로그아웃 상태면 종료 코드가 1이지만 JSON은 나온다.
+2. `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode --strict-mcp-config`:
+   assistant 메시지의 `usage_report.rate_limits`를 읽는다. `--output-format json`에는 이 필드가 없다.
+
+2026-12-28에 v2.1.358로 확인한 것:
+- 비용 0, 모델 호출 0회. 약 1초, 최대 메모리 약 150MB. 세션 기록이 남지 않는다.
+- `limits[].kind`는 `session`(5시간), `weekly_all`(7일), `weekly_scoped`(모델이나 기능별 7일). 앞의 둘은 statusline과 같은 ID(`five_hour`, `seven_day`)로 저장해 이력을 잇는다.
+- `rate_limits`가 `null`이면 Claude Code가 값을 받아오지 못한 것이다. API 키로 인증하면 `usage_report`가 아예 없다.
+- `extra_usage` 금액은 통화의 최소 단위다. 달러가 아니면 자릿수를 알 수 없어 표시하지 않는다.
+- `ANTHROPIC_API_KEY`가 있으면 구독 대신 키가 쓰이므로 자식 프로세스에서 뺀다.
+
+사용자 컴퓨터에 `claude` CLI가 설치되어 있고 로그인되어 있어야 한다. 데스크톱 앱만 설치했다면 CLI를 따로 설치해야 한다.
+
+### statusline (보조)
+
+문서: https://code.claude.com/docs/en/statusline
+
+- 터미널에서 Claude Code를 쓰는 동안 응답 직후의 값을 받는다. 폴링 사이의 간격을 메우는 용도이며 연결하지 않아도 된다.
+- **데스크톱 앱 방식(`--input-format stream-json`)에서는 실행되지 않는다.** 2026-12-28에 v2.1.358로 응답을 한 번 받고 1초 갱신을 켠 상태로 확인했다.
+- `rate_limits.{five_hour,seven_day}.used_percentage`는 0~100, `resets_at`은 유닉스 초. 세션의 첫 응답 이후에 나타나고 각 창은 따로 빠질 수 있다.
+- `rate_limits.spend_limit`은 회사 게이트웨이 사용자에게만 있다. `used_percentage`가 100을 넘을 수 있고 달러 필드는 없을 수 있다.
+- 입력에 측정 시각이 없다. 가만히 있던 세션은 옛 값을 다시 보내므로, 같은 기간 안에서는 더 큰 값을 최신으로 본다.
+- `statusLine`은 설정 칸이 하나뿐이다. 설정 화면의 연결 버튼이 `usage-bridge claude-code --then '<원래 명령>'`으로 바꾸고, 해제하면 되돌린다. 바꾸기 전에 `settings.json.ai-usage-widget-N.bak`을 남긴다. Windows에서는 경로에 공백이 있거나 기존 명령에 따옴표가 있으면 연결하지 않는다.
+- Windows에서는 Git Bash가 있으면 Git Bash로, 없으면 PowerShell로 실행된다. 경로에는 `/`를 쓴다.
+- 신뢰하지 않은 폴더에서는 실행되지 않는다.
+
+금지: OAuth 토큰으로 사용량 엔드포인트를 직접 호출하는 방식. 많은 공개 도구가 쓰지만
+[Anthropic 정책](https://code.claude.com/docs/en/legal-and-compliance)은 개발자가 Claude.ai 자격증명이나 세션 토큰을
+수집, 저장, 중개하는 것을 금지한다.
+
+## Codex
+
+문서: https://github.com/openai/codex/tree/main/codex-rs/app-server
+
+- `codex app-server`를 stdio로 실행하고 `initialize` 요청, `initialized` 알림, `account/rateLimits/read` 요청 순으로 JSONL을 보낸다.
+- 응답 타입은 `GetAccountRateLimitsResponse`다. `rateLimitsByLimitId`가 있으면 이것을, 없으면 `rateLimits`를 쓴다.
+- `primary`, `secondary`의 의미를 위치로 단정하지 않는다. `windowDurationMins`로 판단한다. 플랜에 따라 주간 창만 오기도 한다.
+- `credits.balance`는 문자열이거나 `null`이다. `individualLimit.limit`은 `"unlimited"`일 수 있다.
+- ChatGPT 로그인이 필요하다. 아니면 `-32600`과 "codex account authentication required to read rate limits"가 온다 (0.180.0에서 확인).
+- 서버는 요청하지 않은 알림도 보낸다. 그 안에 컴퓨터 이름과 설치 ID가 있으므로 `id`가 맞는 응답만 읽고 로그에 남기지 않는다.
+- 자격증명은 codex 프로세스가 직접 다룬다. 우리는 `auth.json`을 열지 않는다.
+
+## Antigravity (구 Gemini CLI)
+
+문서: https://antigravity.google/docs/cli/statusline/ , https://antigravity.google/docs/cli/commands/usage/
+
+- **Gemini CLI는 2026-06-18에 개인 계정(무료, AI Pro, Ultra) 지원이 끝났다.**
+  [공지](https://github.com/google-gemini/gemini-cli/discussions/28017). 그래서 "Gemini"는 `agy`를 뜻한다.
+- statusline의 `quota`는 버킷 ID별 객체다. `remaining_fraction`(0~1) 또는 `remaining_amount`, `reset_time`(ISO 8601), `disabled`(선택).
+- 같은 stdin에 `email`이 들어온다. 저장하기 전에 버린다.
+- `agy usage --json`은 v1.5.22 이상이 필요하고, Gemini API 키 로그인에서는 쓸 수 없다. 공식 폴링 간격 안내가 없으니 5분보다 자주 부르지 않는다.
+- 로그아웃 상태면 stdout은 비어 있고, stderr에 "Please sign in to view account usage"가 나오며 종료 코드는 1이다 (1.6.4에서 확인).
+- 로그인한 출력의 구조는 CodexBar의 테스트 예시를 따랐다. 실제 출력을 얻으면 개인정보를 지워 `captured` 픽스처로 바꾼다.
+- 브라우저 로그인 창이 열릴 수 있다는 보고가 있다. stdin을 닫고 실행하며 로그인은 사용자가 직접 하게 한다.
+
+금지: OAuth 토큰으로 `cloudcode-pa` 계열 엔드포인트를 직접 호출하는 방식.
+[Gemini CLI 약관 문서](https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md)가 약관 위반이며
+계정 정지 사유가 될 수 있다고 명시한다.
+
+## API 종량제 (선택)
+
+공통
+- 사용자가 직접 발급해 이 앱에 입력한 Admin 키만 쓴다. 키는 OS 보안 저장소(macOS 키체인, Windows 자격 증명 관리자)에 앱 이름으로
+  저장하고, 설정과 이력에는 등록 여부와 월 예산만 남긴다. Linux는 개발용이라 키를 저장하지 않는다.
+- Admin 키는 조직을 관리할 수 있는 강한 권한이다. 응답이 다른 주소로 넘겨도 따라가지 않는다.
+- 공식 잔액 조회 API를 찾지 못했다. 사용자가 입력한 월 예산 대비 지출로 표시하고 "잔액"이라고 부르지 않는다.
+- 달의 경계는 UTC다. 집계가 늦으므로 한 시간에 한 번만 조회한다.
+- 예산이나 키가 바뀌면 전에 계산한 비율과 이을 수 없어 그 API의 이력을 지우고 다시 시작한다.
+
+OpenAI: [Costs 레퍼런스](https://developers.openai.com/api/reference/resources/organization/subresources/audit_logs/methods/get_costs)
+- `start_time`(유닉스 초)부터 하루 단위로 준다. `limit` 기본값이 7이라 한 달을 읽으려면 31로 늘린다. 이어지는 쪽은 `next_page`를 `page`로 넘긴다.
+- `amount.value`는 달러 단위 숫자다. 집계가 얼마나 늦는지 문서에 없어 `observedAt`은 조회한 시각이다.
+
+Claude: [Usage and Cost Analytics API](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+- 베타라서 `anthropic-beta: analytics-usage-cost-2026-08-24` 헤더가 필요하다. 예전 `cost_report`는 레거시다.
+- `cost.amount`는 **센트** 단위 문자열이다. 할인은 적용하고 크레딧은 빼기 전 금액이라 실제 청구액보다 클 수 있다.
+- `data_refreshed_at`까지의 지출만 들어 있다. 보통 4시간, 길면 24시간 늦다. 이 시각을 `observedAt`으로 쓴다.
+- `data_refreshed_at`이 `null`이면 0달러가 아니라 집계 전이다.
+- 개인 Console 계정은 조직을 먼저 만들어야 Admin 키를 발급할 수 있다. claude.ai Team 플랜에서는 쓸 수 없다.
+- 한 번에 최대 31일까지 조회할 수 있다.
+
+## 참고 구현
+
+[CodexBar](https://github.com/steipete/CodexBar)(MIT, macOS 전용)의 `docs/`에 도구별 예외 상황이 잘 정리되어 있다.
+다만 Claude와 Codex에서 쓰는 OAuth 직접 호출은 가져오지 않는다.

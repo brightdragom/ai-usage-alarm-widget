@@ -1,0 +1,22 @@
+[package]
+name = "usage-core"
+description = "AI 도구 사용량의 수집, 정규화, 이력 관리. Tauri에 의존하지 않는다."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+dirs.workspace = true
+jiff.workspace = true
+process-wrap.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+ureq.workspace = true
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+keyring.workspace = true
+
+[lints]
+workspace = true

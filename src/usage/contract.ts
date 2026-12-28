@@ -1,0 +1,101 @@
+// contracts/usage-snapshot.schema.json에 대응하는 타입.
+// 모르는 값은 0이 아니라 null이고, 시각은 모두 유닉스 초(UTC)다.
+// 창 이력과 설정은 contracts/examples/의 history.json, settings.json과 같은 형식이다.
+// 필드나 값이 스키마나 예시와 어긋나면 contract.test.ts가 실패한다.
+
+export const SOURCES = ["statusline", "cli", "admin-api"] as const;
+export const STATUSES = ["ok", "stale", "unavailable", "error"] as const;
+export const REASONS = [
+  "no_data_yet",
+  "not_installed",
+  "not_signed_in",
+  "cli_outdated",
+  "plan_unsupported",
+  "permission_denied",
+  "source_idle",
+  "window_reset",
+  "poll_failed",
+  "parse_failed",
+  "rate_limited",
+] as const;
+export const UNITS = ["usd", "credit"] as const;
+export const PERIODS = ["daily", "weekly", "monthly"] as const;
+
+export type Source = (typeof SOURCES)[number];
+export type Status = (typeof STATUSES)[number];
+export type Reason = (typeof REASONS)[number];
+export type Unit = (typeof UNITS)[number];
+export type Period = (typeof PERIODS)[number];
+
+export interface UsageWindow {
+  id: string;
+  group: string | null;
+  windowMinutes: number | null;
+  usedPercent: number | null;
+  resetsAt: number | null;
+  disabled: boolean;
+}
+
+export interface Credits {
+  unit: Unit;
+  used: string | null;
+  limit: string | null;
+  balance: string | null;
+  unlimited: boolean;
+  estimated: boolean;
+  period: Period | null;
+}
+
+export interface UsageSnapshot {
+  schemaVersion: 1;
+  provider: string;
+  plan: string | null;
+  source: Source;
+  status: Status;
+  reason: Reason | null;
+  observedAt: number | null;
+  windows: UsageWindow[];
+  credits: Credits | null;
+}
+
+export interface HistoryPoint {
+  observedAt: number;
+  usedPercent: number;
+  /** 이 값이 달라지는 지점이 리셋이다. */
+  resetsAt: number | null;
+}
+
+export interface Forecast {
+  /** 리셋 전에 100%에 이르는 시각. 이르지 않으면 null. */
+  exhaustsAt: number | null;
+  percentAtReset: number;
+}
+
+export interface HistorySeries {
+  windowId: string;
+  points: HistoryPoint[];
+  forecast: Forecast | null;
+}
+
+export const SIZES = ["small", "medium", "large"] as const;
+export const THEMES = ["system", "light", "dark"] as const;
+
+export type Size = (typeof SIZES)[number];
+export type Theme = (typeof THEMES)[number];
+
+export interface Settings {
+  size: Size;
+  theme: Theme;
+  alwaysOnTop: boolean;
+  visible: boolean;
+  pollIntervalSecs: number;
+  alertPercents: number[];
+  hiddenProviders: string[];
+  programs: Record<string, string>;
+  /** 키를 등록한 API와 월 예산(달러). 예산을 정하지 않았으면 null. */
+  apiBudgets: Record<string, number | null>;
+  /** 셸이 관리한다. 화면에서는 읽거나 바꾸지 않는다. */
+  position: { monitor: string | null; x: number; y: number } | null;
+}
+
+export type Connection = "connected" | "replaces_command" | "not_connected";

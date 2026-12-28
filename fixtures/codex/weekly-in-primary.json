@@ -1,0 +1,77 @@
+{
+  "description": "주간 창만 primary로 오는 경우. 위치가 아니라 windowDurationMins로 기간을 정한다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "id": 2,
+    "result": {
+      "ordinaryUsageAllowed": true,
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "normalModelSlug": null,
+        "primary": {
+          "usedPercent": 12,
+          "windowDurationMins": 10080,
+          "resetsAt": 1738857600
+        },
+        "secondary": null,
+        "credits": {
+          "hasCredits": false,
+          "unlimited": false,
+          "balance": null
+        },
+        "individualLimit": null,
+        "spendControlReached": null,
+        "planType": "plus",
+        "rateLimitReachedType": null
+      },
+      "rateLimitsByLimitId": {
+        "codex": {
+          "limitId": "codex",
+          "limitName": null,
+          "normalModelSlug": null,
+          "primary": {
+            "usedPercent": 12,
+            "windowDurationMins": 10080,
+            "resetsAt": 1738857600
+          },
+          "secondary": null,
+          "credits": {
+            "hasCredits": false,
+            "unlimited": false,
+            "balance": null
+          },
+          "individualLimit": null,
+          "spendControlReached": null,
+          "planType": "plus",
+          "rateLimitReachedType": null
+        }
+      },
+      "rateLimitResetCredits": null,
+      "accountId": "acct-example",
+      "rateLimitUpsell": null
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "codex",
+    "plan": "plus",
+    "source": "cli",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "codex:10080",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 12,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}

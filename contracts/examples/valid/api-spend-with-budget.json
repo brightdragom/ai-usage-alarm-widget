@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "provider": "openai-api",
+  "plan": null,
+  "source": "admin-api",
+  "status": "ok",
+  "reason": null,
+  "observedAt": 1738420000,
+  "windows": [
+    {
+      "id": "monthly_budget",
+      "group": null,
+      "windowMinutes": null,
+      "usedPercent": 42.17,
+      "resetsAt": 1740787200,
+      "disabled": false
+    }
+  ],
+  "credits": {
+    "unit": "usd",
+    "used": "42.17",
+    "limit": "100",
+    "balance": null,
+    "unlimited": false,
+    "estimated": false,
+    "period": "monthly"
+  }
+}

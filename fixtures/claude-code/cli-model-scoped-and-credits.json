@@ -1,0 +1,138 @@
+{
+  "description": "모델별 주간 한도와 추가 사용 크레딧이 있는 경우. 금액은 센트 단위로 온다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "auth": {
+      "loggedIn": true,
+      "authMethod": "claude.ai",
+      "apiProvider": "firstParty",
+      "email": "developer@example.com",
+      "orgId": "org-example",
+      "orgName": "Example",
+      "subscriptionType": "max"
+    },
+    "usage": [
+      {
+        "type": "system",
+        "subtype": "init",
+        "apiKeySource": "none",
+        "claude_code_version": "2.1.358",
+        "cwd": "/example/project"
+      },
+      {
+        "type": "assistant",
+        "message": {
+          "model": "<synthetic>",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "(생략)"
+            }
+          ]
+        },
+        "usage_report": {
+          "session": {
+            "total_cost_usd": 0
+          },
+          "rate_limits": {
+            "limits": [
+              {
+                "kind": "session",
+                "group": "session",
+                "percent": 21,
+                "resets_at": "2025-02-01T16:00:00+00:00",
+                "scope": null,
+                "severity": "normal",
+                "is_active": true
+              },
+              {
+                "kind": "weekly_all",
+                "group": "weekly",
+                "percent": 9,
+                "resets_at": "2025-02-06T16:00:00+00:00",
+                "scope": null,
+                "severity": "normal",
+                "is_active": false
+              },
+              {
+                "kind": "weekly_scoped",
+                "group": "weekly",
+                "percent": 55,
+                "resets_at": "2025-02-06T16:00:00+00:00",
+                "scope": {
+                  "model": {
+                    "display_name": "Opus"
+                  },
+                  "surface": null
+                },
+                "severity": "normal",
+                "is_active": false
+              }
+            ],
+            "extra_usage": {
+              "is_enabled": true,
+              "monthly_limit": 5000,
+              "used_credits": 1234,
+              "utilization": 24.68,
+              "currency": "USD"
+            }
+          }
+        }
+      },
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "total_cost_usd": 0,
+        "num_turns": 0
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": "max",
+    "source": "cli",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "five_hour",
+        "group": null,
+        "windowMinutes": 300,
+        "usedPercent": 21,
+        "resetsAt": 1738425600,
+        "disabled": false
+      },
+      {
+        "id": "seven_day",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 9,
+        "resetsAt": 1738857600,
+        "disabled": false
+      },
+      {
+        "id": "weekly_scoped:Opus",
+        "group": "Opus",
+        "windowMinutes": 10080,
+        "usedPercent": 55,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": {
+      "unit": "usd",
+      "used": "12.34",
+      "limit": "50.00",
+      "balance": null,
+      "unlimited": false,
+      "estimated": false,
+      "period": "monthly"
+    }
+  }
+}

@@ -1,0 +1,36 @@
+# Tauri 명령과 이벤트
+
+`src-tauri/`가 제공하고 `src/usage/tauri-source.ts`만 호출한다. 이름이나 페이로드를 바꿀 때는 이 문서와 양쪽 코드를 함께 고친다.
+인자 이름은 JavaScript 쪽 표기다. 명령이 실패하면 사용자에게 보여줄 수 있는 문장을 문자열로 던진다.
+
+## 명령
+
+| 이름 | 인자 | 응답 |
+|---|---|---|
+| `get_snapshots` | 없음 | `UsageSnapshot[]`. 메모리에 있는 최신 값이라 바로 돌아온다. 아직 조회하지 못한 도구와 숨긴 도구는 빠진다 |
+| `get_history` | `provider`, `spanSecs` | `HistorySeries[]`. 지금부터 `spanSecs` 이전까지. 점이 많으면 240개 안팎으로 솎는다 |
+| `refresh` | 없음 | 없음. 조회를 시작하기만 한다. 결과는 `usage-changed`로 알린다 |
+| `get_settings` | 없음 | `Settings` |
+| `update_settings` | `settings` | 실제로 적용된 `Settings`. `position`은 무시한다 (창이 관리한다). `apiBudgets`는 이미 등록한 API의 예산만 바꾼다 |
+| `set_api_key` | `provider`, `key` | 바뀐 `Settings`. 키는 OS 보안 저장소에만 두고 다시 돌려주지 않는다. `provider`는 `openai-api`나 `claude-api` |
+| `delete_api_key` | `provider` | 바뀐 `Settings`. 키, 예산, 그 API의 이력을 함께 지운다 |
+| `get_autostart` | 없음 | `boolean` |
+| `set_autostart` | `enabled` | 바뀐 뒤의 `boolean` |
+| `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |
+| `set_connected` | `connected` | 바뀐 뒤의 연결 상태 |
+| `open_settings` | 없음 | 없음. 이미 열려 있으면 앞으로 가져온다 |
+| `fit_widget` | `height` | 없음. 위젯 창의 높이를 내용에 맞춘다 |
+
+## 이벤트
+
+| 이름 | 페이로드 | 언제 |
+|---|---|---|
+| `usage-changed` | 없음 | 보여줄 값이나 상태가 달라졌을 때. 받은 쪽이 필요한 것을 다시 읽는다 |
+| `settings-changed` | `Settings` | 설정 창이나 트레이에서 설정이 바뀌었을 때 |
+
+## 형식
+
+- `UsageSnapshot`: `usage-snapshot.schema.json`
+- `HistorySeries[]`: `examples/history.json`. `resetsAt`이 달라지는 지점이 리셋이다. 근거가 부족하면 `forecast`가 `null`이다.
+- `Settings`: `examples/settings.json`. 데이터 폴더의 `settings.json`도 같은 형식이다.
+  `apiBudgets`에는 키를 등록한 API만 있고, 값은 월 예산(달러)이다. 예산을 정하지 않았으면 `null`이다.

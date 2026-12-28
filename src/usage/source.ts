@@ -1,0 +1,22 @@
+import type { Connection, HistorySeries, Settings, UsageSnapshot } from "./contract";
+
+/** 화면이 앱의 나머지 부분과 만나는 유일한 통로. 이름과 페이로드는 contracts/ipc.md를 따른다. */
+export interface Source {
+  snapshots: () => Promise<UsageSnapshot[]>;
+  history: (provider: string, spanSecs: number) => Promise<HistorySeries[]>;
+  refresh: () => Promise<void>;
+  settings: () => Promise<Settings>;
+  updateSettings: (settings: Settings) => Promise<Settings>;
+  /** 키는 저장만 할 수 있고 다시 읽을 수 없다. */
+  setApiKey: (provider: string, key: string) => Promise<Settings>;
+  deleteApiKey: (provider: string) => Promise<Settings>;
+  autostart: () => Promise<boolean>;
+  setAutostart: (enabled: boolean) => Promise<boolean>;
+  connection: () => Promise<Connection>;
+  setConnected: (connected: boolean) => Promise<Connection>;
+  openSettings: () => Promise<void>;
+  fitWidget: (height: number) => Promise<void>;
+  /** 구독을 끝내는 함수를 돌려준다. */
+  onUsageChanged: (listener: () => void) => () => void;
+  onSettingsChanged: (listener: (settings: Settings) => void) => () => void;
+}

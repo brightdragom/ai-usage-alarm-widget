@@ -1,0 +1,31 @@
+{
+  "description": "키가 틀렸거나 Admin 권한이 없다",
+  "provenance": "docs-derived",
+  "now": 1738420000,
+  "observedAt": 1738420000,
+  "input": {
+    "budget": 20,
+    "responses": [
+      {
+        "status": 401,
+        "body": {
+          "error": {
+            "message": "Incorrect API key provided",
+            "type": "invalid_request_error"
+          }
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "openai-api",
+    "plan": null,
+    "source": "admin-api",
+    "status": "unavailable",
+    "reason": "not_signed_in",
+    "observedAt": null,
+    "windows": [],
+    "credits": null
+  }
+}

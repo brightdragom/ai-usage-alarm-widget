@@ -1,0 +1,46 @@
+{
+  "description": "결과가 없는 날은 0달러다. 예산을 정하지 않으면 금액만 보여준다",
+  "provenance": "docs-derived",
+  "now": 1738420000,
+  "observedAt": 1738420000,
+  "input": {
+    "budget": null,
+    "responses": [
+      {
+        "status": 200,
+        "body": {
+          "object": "page",
+          "data": [
+            {
+              "object": "bucket",
+              "start_time": 1738368000,
+              "end_time": 1738454400,
+              "results": []
+            }
+          ],
+          "has_more": false,
+          "next_page": null
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "openai-api",
+    "plan": null,
+    "source": "admin-api",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [],
+    "credits": {
+      "unit": "usd",
+      "used": "0",
+      "limit": null,
+      "balance": null,
+      "unlimited": false,
+      "estimated": false,
+      "period": "monthly"
+    }
+  }
+}

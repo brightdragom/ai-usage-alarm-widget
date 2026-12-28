@@ -1,0 +1,48 @@
+{
+  "description": "달이 바뀌었는데 아직 다시 조회하지 못했다. 지난달 금액을 이번 달 지출로 보여주지 않는다",
+  "provenance": "docs-derived",
+  "now": 1738420000,
+  "observedAt": 1738360000,
+  "input": {
+    "budget": null,
+    "responses": [
+      {
+        "status": 200,
+        "body": {
+          "object": "page",
+          "data": [
+            {
+              "object": "bucket",
+              "start_time": 1735689600,
+              "end_time": 1735776000,
+              "results": [
+                {
+                  "object": "organization.costs.result",
+                  "amount": {
+                    "value": 42.17,
+                    "currency": "usd"
+                  },
+                  "line_item": null,
+                  "project_id": null
+                }
+              ]
+            }
+          ],
+          "has_more": false,
+          "next_page": null
+        }
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "openai-api",
+    "plan": null,
+    "source": "admin-api",
+    "status": "stale",
+    "reason": "window_reset",
+    "observedAt": 1738360000,
+    "windows": [],
+    "credits": null
+  }
+}

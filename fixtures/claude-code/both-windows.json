@@ -1,0 +1,52 @@
+{
+  "description": "5시간과 7일 창이 모두 있는 일반적인 경우. 세션 ID와 작업 경로는 결과에 남지 않아야 한다",
+  "provenance": "docs-derived",
+  "now": 1738420030,
+  "observedAt": 1738420000,
+  "input": {
+    "session_id": "00000000-0000-0000-0000-000000000000",
+    "cwd": "/example/project",
+    "model": {
+      "id": "claude-example",
+      "display_name": "Example"
+    },
+    "rate_limits": {
+      "five_hour": {
+        "used_percentage": 23.5,
+        "resets_at": 1738425600
+      },
+      "seven_day": {
+        "used_percentage": 41.2,
+        "resets_at": 1738857600
+      }
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "claude-code",
+    "plan": null,
+    "source": "statusline",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1738420000,
+    "windows": [
+      {
+        "id": "five_hour",
+        "group": null,
+        "windowMinutes": 300,
+        "usedPercent": 23.5,
+        "resetsAt": 1738425600,
+        "disabled": false
+      },
+      {
+        "id": "seven_day",
+        "group": null,
+        "windowMinutes": 10080,
+        "usedPercent": 41.2,
+        "resetsAt": 1738857600,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}

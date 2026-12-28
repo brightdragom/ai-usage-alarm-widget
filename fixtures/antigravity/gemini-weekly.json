@@ -1,0 +1,38 @@
+{
+  "description": "문서 예시의 주간 버킷. 남은 비율을 사용률로 바꾸고 이메일은 버린다",
+  "provenance": "docs-derived",
+  "now": 1782763682,
+  "observedAt": 1782763652,
+  "input": {
+    "product": "antigravity",
+    "plan_tier": "Pro",
+    "email": "developer@example.com",
+    "quota": {
+      "gemini-weekly": {
+        "remaining_fraction": 0.9378,
+        "reset_time": "2026-07-06T07:50:32Z",
+        "reset_in_seconds": 560580
+      }
+    }
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "provider": "antigravity",
+    "plan": "Pro",
+    "source": "statusline",
+    "status": "ok",
+    "reason": null,
+    "observedAt": 1782763652,
+    "windows": [
+      {
+        "id": "gemini-weekly",
+        "group": "gemini",
+        "windowMinutes": 10080,
+        "usedPercent": 6.22,
+        "resetsAt": 1783324232,
+        "disabled": false
+      }
+    ],
+    "credits": null
+  }
+}
