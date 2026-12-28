@@ -108,6 +108,7 @@ fn connected_command_works_in_a_shell() {
     std::fs::write(&settings, original).unwrap();
 
     StatuslineConnector::with_settings(settings.clone(), installed)
+        .unwrap()
         .connect()
         .unwrap();
     let connected: Value =

@@ -94,7 +94,7 @@ fn shell(command: &str) -> Command {
 #[cfg(windows)]
 fn shell(command: &str) -> Command {
     if std::env::var_os("MSYSTEM").is_some() {
-        let mut shell = Command::new("bash");
+        let mut shell = Command::new(git_bash().unwrap_or_else(|| "bash".into()));
         shell.args(["-c", command]);
         shell
     } else {
@@ -102,4 +102,14 @@ fn shell(command: &str) -> Command {
         shell.args(["-NoProfile", "-Command", command]);
         shell
     }
+}
+
+/// 이름만 주면 Windows는 `PATH`보다 시스템 폴더를 먼저 찾아 WSL의 `bash.exe`를 실행한다.
+/// Git Bash는 자기 폴더를 `PATH`의 맨 앞에 둔다.
+#[cfg(windows)]
+fn git_bash() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("bash.exe"))
+        .find(|bash| bash.is_file())
 }

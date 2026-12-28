@@ -1,0 +1,332 @@
+# 설치 파일을 설치하고 가짜 CLI로 앱 전체를 돌려 본다. 새로 만든 Windows(CI)에서만 실행한다.
+# 사용자 폴더의 .claude/settings.json과 레지스트리의 자동 시작 항목을 실제로 바꾸기 때문이다.
+param([Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][string]$Out)
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'CI가 아닌 곳에서는 실행하지 않는다' }
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System;
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class Win {
+    public delegate bool EnumProc(IntPtr window, IntPtr data);
+    public struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
+
+    static string Text(IntPtr window) { var text = new StringBuilder(256); GetWindowText(window, text, 256); return text.ToString(); }
+    static string Class(IntPtr window) { var text = new StringBuilder(256); GetClassName(window, text, 256); return text.ToString(); }
+    public static RECT Rect(IntPtr window) { RECT rect; GetWindowRect(window, out rect); return rect; }
+    public static uint Foreground() { uint process; GetWindowThreadProcessId(GetForegroundWindow(), out process); return process; }
+    public static IntPtr Find(string title) {
+        var found = IntPtr.Zero;
+        EnumWindows((window, data) => {
+            if (IsWindowVisible(window) && Text(window) == title) { found = window; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    // 조회할 때 콘솔 창이 잠깐이라도 나타나는지 지켜본다.
+    static readonly ConcurrentDictionary<IntPtr, string> seen = new ConcurrentDictionary<IntPtr, string>();
+    static volatile bool watching;
+    static void Look(Action<IntPtr, string> found) {
+        EnumWindows((window, data) => {
+            var name = Class(window);
+            if (IsWindowVisible(window) && (name == "ConsoleWindowClass" || name == "CASCADIA_HOSTING_WINDOW_CLASS")) found(window, Text(window));
+            return true;
+        }, IntPtr.Zero);
+    }
+    public static void WatchConsoles() {
+        var before = new ConcurrentDictionary<IntPtr, string>();
+        Look((window, title) => before[window] = title);
+        watching = true;
+        new Thread(() => {
+            while (watching) { Look((window, title) => { if (!before.ContainsKey(window)) seen[window] = title; }); Thread.Sleep(10); }
+        }) { IsBackground = true }.Start();
+    }
+    public static string[] Consoles() { watching = false; var titles = new string[seen.Count]; seen.Values.CopyTo(titles, 0); return titles; }
+}
+'@
+
+$widgetTitle = 'AI Usage Widget'
+$settingsTitle = 'AI Usage Widget 설정'
+$work = Join-Path $env:RUNNER_TEMP 'smoke'
+$data = "$work\data"
+$installed = "$env:LOCALAPPDATA\AI Usage Widget"
+$app = "$installed\ai-usage-widget.exe"
+$claudeSettings = "$env:USERPROFILE\.claude\settings.json"
+$env:AI_USAGE_WIDGET_DATA_DIR = $data
+New-Item -ItemType Directory -Force $Out, $data, "$env:USERPROFILE\.claude" | Out-Null
+$Out = (Resolve-Path $Out).Path
+$results = [Collections.Generic.List[object]]::new()
+
+function Capture($name) {
+    $area = [Windows.Forms.SystemInformation]::VirtualScreen
+    $image = [Drawing.Bitmap]::new($area.Width, $area.Height)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $image.Save("$Out\$name.png")
+    $graphics.Dispose()
+    $image
+}
+function Check($name, [scriptblock]$body) {
+    try { $status = '통과'; $detail = (& $body) -join ' ' }
+    catch {
+        $status = '실패'; $detail = $_.Exception.Message
+        (Capture "failed-$($results.Count + 1)").Dispose()
+    }
+    $results.Add([pscustomobject]@{ 결과 = $status; 항목 = $name; 내용 = $detail })
+    Write-Host "[$status] $name - $detail"
+}
+function Wait-For($seconds, $what, [scriptblock]$ready) {
+    $until = (Get-Date).AddSeconds($seconds)
+    do {
+        try { $value = & $ready } catch { $value = $null }
+        if ($value -is [IntPtr]) { $value = if ($value -ne [IntPtr]::Zero) { $value } }
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds 200
+    } while ((Get-Date) -lt $until)
+    throw "${seconds}초 안에 되지 않음: $what"
+}
+function Window($title, $seconds = 15) { Wait-For $seconds "$title 창이 보임" { [Win]::Find($title) } }
+function Elements($title) {
+    $root = [Windows.Automation.AutomationElement]::FromHandle((Window $title))
+    $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
+}
+function Element($title, $name, $type) {
+    Wait-For 20 "'$name' 찾기" {
+        Elements $title | Where-Object { $_.Current.Name -eq $name -and $_.Current.IsEnabled -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.$type" } | Select-Object -First 1
+    }
+}
+function Text($title) { (Elements $title | ForEach-Object { $_.Current.Name }) -join '|' }
+function Wait-Text($title, $pattern, $seconds = 20) { Wait-For $seconds "화면에 '$pattern' 표시" { (Text $title) -match $pattern } | Out-Null }
+function Press($title, $name) { (Element $title $name 'Button').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+function Switch-Box($title, $name) { (Element $title $name 'CheckBox').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
+function Start-App { Start-Process $app -PassThru }
+function Settings { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
+function Family {
+    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
+    $ids = @($script:process.Id)
+    for ($i = 0; $i -lt $ids.Count; $i++) { $ids += @($all | Where-Object ParentProcessId -EQ $ids[$i] | ForEach-Object ProcessId) }
+    Get-Process -Id $ids -ErrorAction SilentlyContinue
+}
+
+# 투명한 부분을 알아볼 수 있도록 자홍색 화면을 뒤에 깐다.
+$backdrop = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-Command', @'
+"Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $f = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; WindowState = 'Maximized'; BackColor = [Drawing.Color]::Magenta; Text = 'backdrop' }; [Windows.Forms.Application]::Run($f)"
+'@
+Window 'backdrop' 30 | Out-Null
+
+New-Item -ItemType Directory -Force "$work\bin" | Out-Null
+$soon = [DateTimeOffset]::UtcNow.AddMinutes(80)
+$later = [DateTimeOffset]::UtcNow.AddDays(3)
+# npm으로 설치한 CLI처럼 .cmd 래퍼가 node를 부르게 한다.
+'claude', 'codex' | ForEach-Object { "@echo off`r`nnode `"%~dp0$_.js`" %*" | Set-Content "$work\bin\$_.cmd" -Encoding ascii }
+@"
+const limit = (kind, group, percent, resets_at) => ({ kind, group, percent, resets_at, scope: null });
+console.log(JSON.stringify(process.argv[2] === 'auth'
+  ? { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' }
+  : { type: 'assistant', usage_report: { rate_limits: { limits: [
+      limit('session', 'session', 84, '$($soon.ToString('yyyy-MM-ddTHH:mm:ssZ'))'),
+      limit('weekly_all', 'weekly', 31, '$($later.ToString('yyyy-MM-ddTHH:mm:ssZ'))')] } } }));
+"@ | Set-Content "$work\bin\claude.js"
+@'
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id } = JSON.parse(line);
+  if (id === 1) console.log('{"id":1,"result":{}}');
+  if (id === 2) console.log('{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}');
+});
+'@ | Set-Content "$work\bin\codex.js"
+@{ theme = 'light'; programs = @{ 'claude-code' = "$work\bin\claude.cmd"; codex = "$work\bin\codex.cmd" } } | ConvertTo-Json | Set-Content "$data\settings.json"
+'{"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' | Set-Content $claudeSettings
+
+Check '설치' {
+    $setup = Start-Process $Installer '/S' -Wait -PassThru
+    if ($setup.ExitCode -ne 0) { throw "종료 코드 $($setup.ExitCode)" }
+    if (-not (Test-Path $app)) { throw "$app 이 없음" }
+    $version = & "$installed\usage-bridge.exe" --version
+    "$version, $([math]::Round((Get-ChildItem $installed -Recurse | Measure-Object Length -Sum).Sum / 1MB, 1))MB"
+}
+Check '실행하면 위젯이 뜸' {
+    [Win]::WatchConsoles()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $script:process = Start-App
+    Window $widgetTitle 40 | Out-Null
+    "$([math]::Round($clock.Elapsed.TotalSeconds, 1))초"
+}
+Check '입력 중이던 창의 포커스를 뺏지 않음' {
+    Start-Sleep 1
+    if ([Win]::Foreground() -eq $script:process.Id) { throw '위젯이 포커스를 가져감' }
+}
+Check '값을 읽어 화면에 표시' {
+    Wait-Text $widgetTitle '사용 84%' 40
+    Wait-Text $widgetTitle '사용 31%'
+    Wait-Text $widgetTitle '로그인이 필요합니다'
+    '84%, 31%, Codex 로그인 안내'
+}
+Check '80% 알림 기록' { Wait-For 10 'alerts.json 기록' { (Get-Content "$data\alerts.json" -Raw) -match '"threshold":\s*80' } }
+Check '조회할 때 콘솔 창이 깜빡이지 않음' {
+    Press $widgetTitle '지금 새로고침'
+    Start-Sleep 4
+    $seen = [Win]::Consoles()
+    if ($seen) { throw "나타난 창: $($seen -join ', ')" }
+}
+Check '창 크기와 항상 위' {
+    $window = Window $widgetTitle
+    $rect = [Win]::Rect($window)
+    $size = "$($rect.R - $rect.L)x$($rect.B - $rect.T), 위치 $($rect.L),$($rect.T)"
+    if ($rect.R - $rect.L -ne 320) { throw "너비가 320이 아님: $size" }
+    if (-not ([Win]::GetWindowLong($window, -20) -band 8)) { throw '항상 위가 아님' }
+    $size
+}
+# 둥근 모서리 네 곳은 완전히 비치고 안쪽은 반투명해야 한다.
+# 웹뷰 내부 창에는 스크롤 막대 속성이 있어, Windows가 오른쪽 아래에 막대 모서리를 그린 적이 있다.
+function Test-Transparency($name) {
+    $rect = [Win]::Rect((Window $widgetTitle))
+    $image = Capture $name
+    $points = [ordered]@{
+        왼쪽위 = $image.GetPixel($rect.L, $rect.T); 오른쪽위 = $image.GetPixel($rect.R - 1, $rect.T)
+        왼쪽아래 = $image.GetPixel($rect.L, $rect.B - 1); 오른쪽아래 = $image.GetPixel($rect.R - 1, $rect.B - 1)
+    }
+    $inside = $image.GetPixel($rect.L + 160, $rect.T + 5)
+    $image.Dispose()
+    $opaque = @($points.Keys | Where-Object { $points[$_].G -gt 40 })
+    if ($opaque) { throw "비치지 않는 모서리: $($opaque -join ', ')" }
+    if ($inside.G -lt 215 -or $inside.G -gt 250) { throw "바탕이 반투명이 아님: $inside" }
+}
+Check '투명 배경' { Test-Transparency 'widget' }
+Check '마우스로 끌어 옮기고 위치 저장' {
+    $window = Window $widgetTitle
+    $before = [Win]::Rect($window)
+    $x = $before.L + 60; $y = $before.T + 20
+    [Win]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500
+    foreach ($step in 1..20) { [Win]::SetCursorPos($x - 4 * $step, $y + 5 * $step) | Out-Null; Start-Sleep -Milliseconds 20 }
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Wait-For 5 '위치 저장' { (Settings).position } | Out-Null
+    $script:moved = [Win]::Rect($window)
+    if ($before.L - $moved.L -lt 60) { throw "움직이지 않음: $($before.L),$($before.T) -> $($moved.L),$($moved.T)" }
+    "$($before.L),$($before.T) -> $($moved.L),$($moved.T)"
+}
+Check '두 번 실행해도 하나만 유지' {
+    $second = Start-App
+    if (-not $second.WaitForExit(10000)) { throw '두 번째 실행이 끝나지 않음' }
+    if ($script:process.HasExited) { throw '원래 앱이 끝남' }
+}
+Check '설정 창' {
+    Press $widgetTitle '설정'
+    Wait-Text $settingsTitle 'Claude Code에 연결'
+    Start-Sleep 1
+    Test-Transparency 'settings'
+}
+Check '자동 시작 등록과 해제' {
+    # CI는 관리자 권한이라 모든 사용자(HKLM)에 등록된다. 보통 사용자는 HKCU에 등록된다.
+    $run = { 'HKLM', 'HKCU' | ForEach-Object { (Get-ItemProperty "${_}:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).PSObject.Properties } | Where-Object { "$($_.Value)" -match 'ai-usage-widget\.exe' } }
+    Switch-Box $settingsTitle '로그인할 때 자동으로 시작'
+    $entry = Wait-For 5 '레지스트리 등록' $run
+    Switch-Box $settingsTitle '로그인할 때 자동으로 시작'
+    Wait-For 5 '레지스트리 해제' { -not (& $run) } | Out-Null
+    "$($entry.Name) = $($entry.Value)"
+}
+Check 'API 키를 자격 증명 관리자에만 저장하고 지움' {
+    $key = 'not-a-real-key-2f9c'
+    (Element $settingsTitle 'OpenAI API Admin 키' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($key)
+    Press $settingsTitle '등록'
+    Wait-Text $settingsTitle '키 삭제'
+    $stored = cmdkey /list | Select-String 'ai-usage-widget'
+    if (-not $stored) { throw '자격 증명 관리자에 없음' }
+    Wait-Text $settingsTitle '비용을 볼 권한이 없습니다' 40
+    $leaks = Get-ChildItem $data, "$env:LOCALAPPDATA\dev.ai-usage-widget.desktop" -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
+        try {
+            $stream = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+            $bytes = [IO.MemoryStream]::new(); $stream.CopyTo($bytes); $stream.Dispose()
+            $raw = $bytes.ToArray()
+            [Text.Encoding]::Latin1.GetString($raw).Contains($key) -or [Text.Encoding]::Unicode.GetString($raw).Contains($key)
+        } catch { $false }
+    }
+    if ($leaks) { throw "파일에 키가 남음: $($leaks.FullName -join ', ')" }
+    Press $settingsTitle '키 삭제'
+    Wait-For 10 '자격 증명 삭제' { -not (cmdkey /list | Select-String 'ai-usage-widget') } | Out-Null
+    ($stored | Select-Object -First 1).Line.Trim()
+}
+Check 'Claude Code statusline 연결과 해제' {
+    Press $settingsTitle 'Claude Code에 연결'
+    $command = try { Wait-For 5 '연결' { (Get-Content $claudeSettings -Raw | ConvertFrom-Json).statusLine.command | Where-Object { $_ -match 'usage-bridge' } } }
+    catch { throw "연결되지 않음: $((Text $settingsTitle) -split '\|' | Where-Object { $_ -match '없습니다' -and $_ -match '경로|설정' } | Select-Object -First 1)" }
+    foreach ($case in @(95, 'Git Bash'), @(97, 'PowerShell')) {
+        $percent, $shell = $case
+        $json = '{"rate_limits":{"five_hour":{"used_percentage":' + $percent + ',"resets_at":' + $soon.ToUnixTimeSeconds() + '}}}'
+        $output = if ($shell -eq 'Git Bash') { $json | & "$env:ProgramFiles\Git\bin\bash.exe" -c $command } else { $json | powershell -NoProfile -Command $command }
+        if ("$output".Trim() -ne 'mine') { throw "${shell}에서 원래 statusline이 나오지 않음: $output" }
+        Wait-Text $widgetTitle "사용 $percent%" 5
+        Start-Sleep 1
+    }
+    if ($command -match ' .*usage-bridge') { throw "경로에 공백이 있음: $command" }
+    Press $settingsTitle '연결 해제'
+    Wait-For 5 '원래 명령으로 복원' { (Get-Content $claudeSettings -Raw | ConvertFrom-Json).statusLine.command -eq 'echo mine' } | Out-Null
+    Wait-For 5 'usage-bridge 사본 삭제' { -not (Test-Path "$data\usage-bridge.exe") } | Out-Null
+    $command
+}
+Check '닫으면 숨고, 다시 실행하면 나타남' {
+    [Win]::PostMessage((Window $widgetTitle), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Wait-For 5 '위젯 숨김' { [Win]::Find($widgetTitle) -eq [IntPtr]::Zero } | Out-Null
+    if ($script:process.HasExited) { throw '앱이 끝남' }
+    (Start-App).WaitForExit(10000) | Out-Null
+    Window $widgetTitle | Out-Null
+}
+Check '다시 켜도 옮긴 자리' {
+    $family = Family
+    Stop-Process $script:process -Force
+    Wait-For 15 '웹뷰 프로세스까지 종료' { -not ($family | Where-Object { -not $_.HasExited }) } | Out-Null
+    $script:process = Start-App
+    $window = Window $widgetTitle 30
+    Start-Sleep 3
+    $rect = [Win]::Rect($window)
+    if ($rect.L -ne $moved.L -or $rect.T -ne $moved.T) { throw "$($moved.L),$($moved.T) 대신 $($rect.L),$($rect.T)" }
+    "$($rect.L),$($rect.T)"
+}
+Check '크기가 여러 번 바뀐 뒤의 모서리' {
+    foreach ($size in '크게', '작게', '보통') {
+        if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
+        $choice = Element $settingsTitle '크기' 'ComboBox'
+        $choice.SetFocus()
+        [Windows.Forms.SendKeys]::SendWait($size.Substring(0, 1))
+        Start-Sleep 2
+        Test-Transparency "size-$size"
+    }
+}
+Check '메모리와 유휴 CPU' {
+    Start-Sleep 5
+    $before = (Family | Measure-Object CPU -Sum).Sum
+    Start-Sleep 15
+    $family = Family
+    $cpu = ((Family | Measure-Object CPU -Sum).Sum - $before) / 15 * 100
+    "프로세스 $($family.Count)개, 전용 메모리 $([math]::Round(($family | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB))MB, CPU $([math]::Round($cpu, 1))%"
+}
+Check '제거' {
+    Stop-Process $script:process -Force
+    Start-Sleep 2
+    Start-Process "$installed\uninstall.exe" '/S' -Wait
+    Wait-For 20 '설치 폴더 삭제' { -not (Test-Path $app) } | Out-Null
+}
+Stop-Process $backdrop -Force -ErrorAction SilentlyContinue
+
+$table = @('| 결과 | 항목 | 내용 |', '|---|---|---|') + ($results | ForEach-Object { "| $($_.결과) | $($_.항목) | $($_.내용) |" })
+$table | Set-Content "$Out\result.md"
+if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content $env:GITHUB_STEP_SUMMARY }
+$failed = @($results | Where-Object 결과 -EQ '실패').Count
+Write-Host "결과: 통과 $($results.Count - $failed), 실패 $failed"
+exit [int]($failed -gt 0)

@@ -20,6 +20,7 @@
         "focus": false,
         "decorations": false,
         "transparent": true,
+        "noRedirectionBitmap": true,
         "shadow": false,
         "resizable": false,
         "maximizable": false,

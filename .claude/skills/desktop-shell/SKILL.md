@@ -18,7 +18,9 @@ API 이름과 설정 키는 버전마다 바뀐다. 구현 전에 https://v2.tau
 
 | 항목 | macOS | Windows |
 |---|---|---|
-| 투명 창 | `macOSPrivateApi` 필요. 켜면 App Store에 등록할 수 없다 | 그대로 동작. 그림자와 함께 쓸 때 테두리를 확인 |
+| 투명 창 | `macOSPrivateApi` 필요. 켜면 App Store에 등록할 수 없다 | `noRedirectionBitmap`을 켠다. 끄면 웹뷰 내부 창의 스크롤 막대 모서리가 오른쪽 아래에 흰 사각형으로 비친다 |
+| 포커스 없이 띄우기 | 확인 필요 | `focus: false`는 창을 만들 때만 적용된다. `show()` 동안 `set_focusable(false)`로 막는다 |
+| 이름으로 프로그램 실행 | `PATH` 순서 | 시스템 폴더를 `PATH`보다 먼저 찾는다. `bash`는 WSL이 실행되므로 전체 경로를 준다 |
 | 모든 데스크톱에 표시 | `visibleOnAllWorkspaces` 지원 | 지원하지 않음. 설정에서 숨긴다 |
 | 전체 화면 앱 위에 뜸 | 항상 위 + 모든 작업 공간 조합에서 다른 전체 화면 앱을 덮는다는 보고가 있다. 확인 필요 | 확인 필요 |
 | Dock / 작업 표시줄 | 메뉴 막대 앱으로 설정해 Dock 아이콘을 숨긴다 | 작업 표시줄 숨김 설정 |
@@ -64,5 +66,6 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 ## CI
 
 - Tauri 앱은 대상 OS에서 빌드한다. GitHub Actions의 windows와 macos 러너를 쓴다.
+- Windows에서는 빌드한 설치 파일을 `scripts/windows-smoke.ps1`로 설치하고 실행해 본다. 스크린샷은 `windows-smoke` 아티팩트에 있다. 사용자 설정과 레지스트리를 바꾸므로 CI에서만 실행된다.
 - `usage-core`와 `usage-bridge` 테스트는 세 OS 모두에서 돌린다. 경로와 프로세스 처리가 OS마다 다르기 때문이다.
 - 서명 키는 저장소 비밀 값으로만 전달한다.

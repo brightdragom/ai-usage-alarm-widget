@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::file;
+use crate::{data_dir, file};
 
 const BRIDGE: &str = "usage-bridge";
 const PROVIDER_ARG: &str = " claude-code";
@@ -60,16 +60,24 @@ impl From<io::Error> for ConnectionError {
 pub struct StatuslineConnector {
     settings: PathBuf,
     bridge: PathBuf,
+    /// Windows의 기본 설치 폴더(`AI Usage Widget`)처럼 경로에 공백이 있을 때 대신 연결할 사본.
+    copy: PathBuf,
+    home: PathBuf,
 }
 
 impl StatuslineConnector {
     pub fn new(bridge: PathBuf) -> Option<Self> {
         let settings = dirs::home_dir()?.join(".claude/settings.json");
-        Some(Self::with_settings(settings, bridge))
+        Self::with_settings(settings, bridge)
     }
 
-    pub fn with_settings(settings: PathBuf, bridge: PathBuf) -> Self {
-        Self { settings, bridge }
+    pub fn with_settings(settings: PathBuf, bridge: PathBuf) -> Option<Self> {
+        Some(Self {
+            settings,
+            copy: data_dir()?.join(bridge.file_name()?),
+            bridge,
+            home: dirs::home_dir()?,
+        })
     }
 
     pub fn state(&self) -> Result<Connection, ConnectionError> {
@@ -87,10 +95,20 @@ impl StatuslineConnector {
         if current.is_some_and(is_ours) {
             return Ok(());
         }
-        let mut ours = quoted_path(&self.bridge)? + PROVIDER_ARG;
-        if let Some(current) = current {
-            ours = ours + THEN + &quote(current)?;
-        }
+        let then = match current {
+            Some(current) => THEN.to_owned() + &quote(current)?,
+            None => String::new(),
+        };
+        let program = if cfg!(windows) {
+            self.bare_program()?
+        } else {
+            quote(
+                self.bridge
+                    .to_str()
+                    .ok_or(ConnectionError::UnsupportedCommand)?,
+            )?
+        };
+        let ours = program + PROVIDER_ARG + &then;
         match settings
             .get_mut("statusLine")
             .and_then(Value::as_object_mut)
@@ -128,7 +146,38 @@ impl StatuslineConnector {
                 settings.shift_remove("statusLine");
             }
         }
-        self.write(&settings)
+        self.write(&settings)?;
+        // 마침 실행 중이면 지워지지 않는다. 남아 있어도 해가 없다.
+        let _ = fs::remove_file(&self.copy);
+        Ok(())
+    }
+
+    /// 앱이 업데이트됐으면 연결해 둔 사본도 새 버전으로 바꾼다.
+    pub fn update_copy(&self) -> io::Result<()> {
+        if self.copy.exists() {
+            self.write_copy()?;
+        }
+        Ok(())
+    }
+
+    fn write_copy(&self) -> io::Result<()> {
+        let bridge = fs::read(&self.bridge)?;
+        if fs::read(&self.copy).is_ok_and(|copy| copy == bridge) {
+            return Ok(());
+        }
+        file::replace(&self.copy, &bridge)
+    }
+
+    /// 따옴표로 감싼 경로를 실행하는 문법이 Git Bash와 PowerShell에서 다르다.
+    /// 어느 쪽이 쓰일지 알 수 없으므로 따옴표가 필요 없는 경로에 두고 연결한다.
+    fn bare_program(&self) -> Result<String, ConnectionError> {
+        if let Some(program) = bare_path(&self.bridge, &self.home) {
+            return Ok(program);
+        }
+        let program =
+            bare_path(&self.copy, &self.home).ok_or(ConnectionError::UnsupportedCommand)?;
+        self.write_copy()?;
+        Ok(program)
     }
 
     fn read(&self) -> Result<Map<String, Value>, ConnectionError> {
@@ -177,25 +226,19 @@ fn is_ours(command: &str) -> bool {
     })
 }
 
-#[cfg(not(windows))]
-fn quoted_path(path: &Path) -> Result<String, ConnectionError> {
-    quote(path.to_str().ok_or(ConnectionError::UnsupportedCommand)?)
-}
-
-/// 따옴표로 감싼 경로를 실행하는 문법이 Git Bash와 PowerShell에서 다르다.
-/// 어느 쪽이 쓰일지 알 수 없으므로 따옴표가 필요 없는 경로만 연결한다.
-#[cfg(windows)]
-fn quoted_path(path: &Path) -> Result<String, ConnectionError> {
-    let path = path
-        .to_str()
-        .ok_or(ConnectionError::UnsupportedCommand)?
-        .replace('\\', "/");
-    let plain = |c: char| c.is_alphanumeric() || "/:._-".contains(c);
-    if path.chars().all(plain) {
-        Ok(path)
-    } else {
-        Err(ConnectionError::UnsupportedCommand)
+/// 따옴표 없이 쓸 수 있는 모양의 경로. 사용자 이름에 공백이 있으면 홈 폴더를 `~`로 줄인다.
+fn bare_path(path: &Path, home: &Path) -> Option<String> {
+    let plain = |text: &str| {
+        text.chars()
+            .all(|c| c.is_alphanumeric() || "/:._-".contains(c))
+    };
+    let path = path.to_str()?.replace('\\', "/");
+    if plain(&path) {
+        return Some(path);
     }
+    let home = home.to_str()?.replace('\\', "/");
+    let rest = path.strip_prefix(&home)?;
+    (rest.starts_with('/') && plain(rest)).then(|| format!("~{rest}"))
 }
 
 fn quote(text: &str) -> Result<String, ConnectionError> {
@@ -232,6 +275,8 @@ mod tests {
             let connector = StatuslineConnector {
                 settings: path,
                 bridge: "/opt/widget/usage-bridge".into(),
+                copy: dir.path().join("usage-bridge"),
+                home: dir.path().into(),
             };
             Self { dir, connector }
         }
@@ -313,6 +358,56 @@ mod tests {
         let bench = Bench::new(Some(WITH_COMMAND));
         bench.connector.disconnect().unwrap();
         assert_eq!((bench.text().as_str(), bench.files()), (WITH_COMMAND, 1));
+    }
+
+    #[test]
+    fn spaces_in_the_windows_path_do_not_need_quotes() {
+        let bare = |path: &str| bare_path(Path::new(path), Path::new(r"C:\Users\first last"));
+        assert_eq!(
+            bare(r"D:\도구\usage-bridge.exe").unwrap(),
+            "D:/도구/usage-bridge.exe"
+        );
+        assert_eq!(
+            bare(r"C:\Users\first last\AppData\usage-bridge.exe").unwrap(),
+            "~/AppData/usage-bridge.exe"
+        );
+        for path in [
+            r"C:\Users\first last\AI Usage Widget\usage-bridge.exe",
+            r"C:\Users\first last2\usage-bridge.exe",
+            r"C:\a&b\usage-bridge.exe",
+        ] {
+            assert_eq!(bare(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_copy_is_connected_when_the_install_folder_has_spaces() {
+        let home = tempfile::Builder::new()
+            .prefix("first last")
+            .tempdir()
+            .unwrap();
+        let installed = home.path().join("AI Usage Widget");
+        fs::create_dir(&installed).unwrap();
+        let connector = StatuslineConnector {
+            settings: home.path().join("settings.json"),
+            bridge: installed.join("usage-bridge.exe"),
+            copy: home.path().join("data/usage-bridge.exe"),
+            home: home.path().into(),
+        };
+        fs::write(&connector.bridge, "1").unwrap();
+        connector.update_copy().unwrap();
+        assert!(!connector.copy.exists(), "연결하기 전에는 만들지 않는다");
+
+        let program = connector.bare_program().unwrap();
+        assert_eq!(program, "~/data/usage-bridge.exe");
+        assert!(is_ours(&(program + PROVIDER_ARG)));
+        fs::write(&connector.bridge, "2").unwrap();
+        connector.update_copy().unwrap();
+        assert_eq!(fs::read_to_string(&connector.copy).unwrap(), "2");
+
+        connector.connect().unwrap();
+        connector.disconnect().unwrap();
+        assert!(!connector.copy.exists(), "연결을 끊으면 남기지 않는다");
     }
 
     #[cfg(unix)]

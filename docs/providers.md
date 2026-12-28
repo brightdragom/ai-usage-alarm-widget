@@ -44,8 +44,8 @@
 - `rate_limits.{five_hour,seven_day}.used_percentage`는 0~100, `resets_at`은 유닉스 초. 세션의 첫 응답 이후에 나타나고 각 창은 따로 빠질 수 있다.
 - `rate_limits.spend_limit`은 회사 게이트웨이 사용자에게만 있다. `used_percentage`가 100을 넘을 수 있고 달러 필드는 없을 수 있다.
 - 입력에 측정 시각이 없다. 가만히 있던 세션은 옛 값을 다시 보내므로, 같은 기간 안에서는 더 큰 값을 최신으로 본다.
-- `statusLine`은 설정 칸이 하나뿐이다. 설정 화면의 연결 버튼이 `usage-bridge claude-code --then '<원래 명령>'`으로 바꾸고, 해제하면 되돌린다. 바꾸기 전에 `settings.json.ai-usage-widget-N.bak`을 남긴다. Windows에서는 경로에 공백이 있거나 기존 명령에 따옴표가 있으면 연결하지 않는다.
-- Windows에서는 Git Bash가 있으면 Git Bash로, 없으면 PowerShell로 실행된다. 경로에는 `/`를 쓴다.
+- `statusLine`은 설정 칸이 하나뿐이다. 설정 화면의 연결 버튼이 `usage-bridge claude-code --then '<원래 명령>'`으로 바꾸고, 해제하면 되돌린다. 바꾸기 전에 `settings.json.ai-usage-widget-N.bak`을 남긴다. Windows에서는 두 셸의 따옴표 문법이 달라 따옴표 없이 쓸 수 있는 경로만 연결한다. 기본 설치 폴더에는 공백이 있으므로 데이터 폴더에 `usage-bridge` 사본을 두고 연결하며, 앱을 시작할 때 새 버전으로 바꾸고 해제할 때 지운다. 기존 명령에 따옴표가 있으면 연결하지 않는다.
+- Windows에서는 Git Bash가 있으면 Git Bash로, 없으면 PowerShell로 실행된다. 경로에는 `/`를 쓰고, `~`는 두 셸 모두 홈 폴더로 바꾼다 (2026-12-28 공식 문서 확인).
 - 신뢰하지 않은 폴더에서는 실행되지 않는다.
 
 금지: OAuth 토큰으로 사용량 엔드포인트를 직접 호출하는 방식. 많은 공개 도구가 쓰지만

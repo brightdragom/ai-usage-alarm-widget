@@ -39,7 +39,7 @@ pub fn apply(app: &AppHandle, settings: &Settings) {
         let shown = window.is_visible()?;
         if settings.visible && !shown {
             restore_position(&window, settings)?;
-            window.show()?;
+            show(&window)?;
         } else if !settings.visible && shown {
             window.hide()?;
         }
@@ -47,6 +47,18 @@ pub fn apply(app: &AppHandle, settings: &Settings) {
     })();
     if let Err(error) = result {
         eprintln!("위젯 창을 바꾸지 못함: {error}");
+    }
+}
+
+/// 입력 중이던 창의 포커스를 뺏지 않고 띄운다.
+fn show(window: &WebviewWindow) -> tauri::Result<()> {
+    // Windows는 창을 띄우면서 포커스를 옮긴다. `tauri.conf.json`의 `focus`는 창을 만들 때만 적용된다.
+    if cfg!(windows) {
+        window.set_focusable(false)?;
+        window.show()?;
+        window.set_focusable(true)
+    } else {
+        window.show()
     }
 }
 

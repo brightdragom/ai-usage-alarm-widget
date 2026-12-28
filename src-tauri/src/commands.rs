@@ -119,7 +119,7 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool> {
     autostart.is_enabled().map_err(text)
 }
 
-fn connector() -> Result<StatuslineConnector> {
+pub fn connector() -> Result<StatuslineConnector> {
     let bridge = bridge_path().ok_or("앱에 포함된 usage-bridge를 찾을 수 없습니다")?;
     StatuslineConnector::new(bridge).ok_or_else(|| "홈 폴더를 찾을 수 없습니다".to_owned())
 }

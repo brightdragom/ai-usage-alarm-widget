@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use tauri::{AppHandle, Emitter, Manager};
 use usage_core::{Config, Event, Monitor, Settings};
 
-use crate::{notify, tray, window};
+use crate::{commands, notify, tray, window};
 
 pub const USAGE_CHANGED: &str = "usage-changed";
 pub const SETTINGS_CHANGED: &str = "settings-changed";
@@ -54,6 +54,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray::create(handle)?;
     window::apply(handle, &settings);
     window::follow_position(handle);
+
+    if let Ok(connector) = commands::connector()
+        && let Err(error) = connector.update_copy()
+    {
+        eprintln!("statusline에 연결한 사본을 갱신하지 못함: {error}");
+    }
 
     let events = handle.clone();
     let monitor = Monitor::start(config, &settings, move |event| match event {
