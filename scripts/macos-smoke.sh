@@ -8,7 +8,14 @@ contents="/Applications/AI Usage Widget.app/Contents/MacOS"
 tools=$(mktemp -d)
 mkdir -p "$out" "$HOME/.local/bin"
 
-fail() { echo "[실패] $1"; screencapture -x "$out/failed.png" || true; exit 1; }
+fail() {
+  echo "[실패] $1"
+  echo "프로세스: $(pgrep -fl ai-usage-widget || echo 없음)"
+  echo "창: $("$tools/windows" || true)"
+  ls -la "$data" || true
+  screencapture -x "$out/failed.png" || true
+  exit 1
+}
 wait_for() { local end=$((SECONDS + $1)); shift; until "$@"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 1; done; }
 
 cat > "$HOME/.local/bin/claude" <<CLI
@@ -23,10 +30,13 @@ chmod +x "$HOME/.local/bin/claude"
 # 화면에 떠 있는 앱의 창을 "층 너비x높이 x,y"로 적는다. 항상 위에 있는 창은 층이 0보다 크다.
 cat > "$tools/windows.swift" <<'SWIFT'
 import CoreGraphics
+import Foundation
 let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-for window in all where window[kCGWindowOwnerName as String] as? String == "AI Usage Widget" {
-    guard let bounds = window[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
-    print("\(window[kCGWindowLayer as String] ?? "?") \(Int(rect.width))x\(Int(rect.height)) \(Int(rect.minX)),\(Int(rect.minY))")
+for window in all {
+    let owner = window[kCGWindowOwnerName as String] as? String ?? ""
+    guard owner.lowercased().contains("usage"), let bounds = window[kCGWindowBounds as String] as? [String: Any] else { continue }
+    func number(_ value: Any?) -> Int { (value as? NSNumber)?.intValue ?? 0 }
+    print("\(number(window[kCGWindowLayer as String])) \(number(bounds["Width"]))x\(number(bounds["Height"])) \(number(bounds["X"])),\(number(bounds["Y"]))")
 }
 SWIFT
 swiftc -o "$tools/windows" "$tools/windows.swift"
@@ -41,7 +51,7 @@ install() {
 }
 
 install
-wait_for 40 widget > /dev/null || { "$tools/windows"; fail "위젯 창이 뜨지 않음"; }
+wait_for 40 widget > /dev/null || fail "위젯 창이 뜨지 않음"
 [ "$(widget | cut -d' ' -f1)" -gt 0 ] || fail "항상 위가 아님"
 wait_for 40 grep -q '"threshold":80' "$data/alerts.json" || fail "도구를 찾아 조회하지 못함"
 sleep 2
