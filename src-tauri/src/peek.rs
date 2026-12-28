@@ -22,8 +22,10 @@ const POLL: Duration = Duration::from_millis(100);
 struct State {
     /// 위젯을 잠깐 띄운 아이콘의 자리. 띄우지 않았으면 `None`.
     icon: Option<Area>,
-    /// 마우스를 새로 올리거나 누를 때마다 늘어난다. 먼저 지켜보던 스레드는 이 값이 달라지면 끝난다.
-    turn: u64,
+    /// 마우스를 지켜보는 스레드가 있다.
+    watching: bool,
+    /// 아이콘을 눌러 메뉴를 열었다. 마우스가 벗어날 때까지 띄우지 않는다.
+    dismissed: bool,
 }
 
 #[derive(Default)]
@@ -44,48 +46,55 @@ pub fn icon(app: &AppHandle) -> Option<Area> {
 pub fn on_tray_event(app: &AppHandle, event: &TrayIconEvent) {
     match event {
         TrayIconEvent::Enter { rect, .. } => {
-            let turn = next_turn(app);
-            let (app, rect) = (app.clone(), *rect);
-            thread::spawn(move || {
-                thread::sleep(HOVER);
-                if let Err(error) = watch(&app, rect, turn) {
-                    eprintln!("최소화한 위젯을 잠깐 띄우지 못함: {error}");
-                    close(&app);
-                }
-            });
+            state(app).dismissed = false;
+            start(app, *rect);
         }
+        // Windows에서는 아이콘을 빠르게 스치면 벗어난 것을 놓쳐, 다음에 올렸을 때 Enter 없이 Move만 온다.
+        TrayIconEvent::Move { rect, .. } => start(app, *rect),
+        TrayIconEvent::Leave { .. } => state(app).dismissed = false,
         // 누르면 메뉴가 열린다. 위젯이 메뉴와 겹치지 않게 닫는다.
         TrayIconEvent::Click { .. } => {
-            next_turn(app);
+            state(app).dismissed = true;
             close(app);
         }
         _ => {}
     }
 }
 
-fn next_turn(app: &AppHandle) -> u64 {
+fn start(app: &AppHandle, rect: tauri::Rect) {
     let mut state = state(app);
-    state.turn += 1;
-    state.turn
+    if state.watching || state.dismissed {
+        return;
+    }
+    state.watching = true;
+    drop(state);
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(HOVER);
+        if let Err(error) = watch(&app, rect) {
+            eprintln!("최소화한 위젯을 잠깐 띄우지 못함: {error}");
+            close(&app);
+        }
+        self::state(&app).watching = false;
+    });
 }
 
-fn watch(app: &AppHandle, rect: tauri::Rect, turn: u64) -> tauri::Result<()> {
+fn watch(app: &AppHandle, rect: tauri::Rect) -> tauri::Result<()> {
     let icon = window::icon_area(app, rect)?;
     // 벗어났다는 이벤트는 오지 않을 때가 있어 마우스의 위치를 직접 확인한다.
     let over_icon = || window::cursor(app).map(|cursor| icon.contains(cursor));
-    if self::icon(app).is_none() {
-        let minimized = !app.state::<App>().settings().visible;
-        if !minimized || state(app).turn != turn || !over_icon()? {
-            return Ok(());
-        }
-        state(app).icon = Some(icon);
-        tray::update_tooltip(app);
-        let _ = app.emit(PEEK_CHANGED, true);
-        window::show_beside(app, icon)?;
+    let minimized = !app.state::<App>().settings().visible;
+    let dismissed = state(app).dismissed;
+    if !minimized || dismissed || !over_icon()? {
+        return Ok(());
     }
+    state(app).icon = Some(icon);
+    tray::update_tooltip(app);
+    let _ = app.emit(PEEK_CHANGED, true);
+    window::show_beside(app, icon)?;
 
     let mut seen = Instant::now();
-    while state(app).turn == turn && self::icon(app).is_some() {
+    while self::icon(app).is_some() {
         if over_icon()? || window::is_hovered(app)? {
             seen = Instant::now();
         } else if seen.elapsed() > LINGER {

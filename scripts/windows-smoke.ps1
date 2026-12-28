@@ -74,6 +74,11 @@ public static class Win {
         }
         return new RECT();
     }
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    // SetCursorPos로 옮기면 작업 표시줄이 마우스를 올린 것으로 알아채지 못할 수 있어 실제 입력으로 넣는다.
+    public static void Move(int x, int y) {
+        mouse_event(0x8001, (int)Math.Round(x * 65535.0 / (GetSystemMetrics(0) - 1)), (int)Math.Round(y * 65535.0 / (GetSystemMetrics(1) - 1)), 0, UIntPtr.Zero);
+    }
     public static string[] Consoles() { watching = false; var titles = new string[seen.Count]; seen.Values.CopyTo(titles, 0); return titles; }
 }
 '@
@@ -351,6 +356,12 @@ Check '크기가 여러 번 바뀐 뒤의 모서리' {
         Test-Transparency "size-$size"
     }
 }
+function Close-Settings {
+    $window = [Win]::Find($settingsTitle)
+    if ($window -eq [IntPtr]::Zero) { return }
+    [Win]::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Wait-For 5 '설정 창 닫힘' { [Win]::Find($settingsTitle) -eq [IntPtr]::Zero } | Out-Null
+}
 function Choose($name, $key) {
     if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
     (Element $settingsTitle $name 'ComboBox').SetFocus()
@@ -372,6 +383,8 @@ Check '가로 배치는 화면 안에서 펼쳐지고, 세로로 바꾸면 원�
     $before = [Win]::Rect((Window $widgetTitle))
     Choose '배치' '가'
     Wait-For 10 '너비가 늘어남' { $rect = [Win]::Rect((Window $widgetTitle)); $rect.R - $rect.L -ge 640 } | Out-Null
+    # 위젯이 설정 창 위로 펼쳐지면 모서리에 자홍색 대신 설정 창이 비친다.
+    Close-Settings
     Start-Sleep 1
     Test-Transparency 'layout-horizontal'
     $wide = [Win]::Rect((Window $widgetTitle))
@@ -388,37 +401,42 @@ Check '최소화하면 숨고, 트레이 아이콘에 마우스를 올린 동안
     Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
         Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -match 'ai-usage-widget' } |
         ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 }
-    [Win]::SetCursorPos(10, 10) | Out-Null
+    # 숨은 아이콘의 자리를 물으면 ^의 자리가 나온다. 작업 표시줄로 나올 때까지 기다린다.
+    Start-Sleep 4
+    [Win]::Move(10, 10)
     $before = [Win]::Rect((Window $widgetTitle))
     $hidden = { [Win]::Find($widgetTitle) -eq [IntPtr]::Zero }
     Press $widgetTitle '최소화'
     Wait-For 5 '위젯 숨김' $hidden | Out-Null
     if ((Settings).visible) { throw '최소화한 상태가 저장되지 않음' }
     # 설정 창이 열려 있으면 이 앱이 이미 포커스를 갖고 있어, 위젯이 포커스를 뺏는지 알 수 없다.
-    if ([Win]::Find($settingsTitle) -ne [IntPtr]::Zero) {
-        [Win]::PostMessage([Win]::Find($settingsTitle), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-        Wait-For 5 '설정 창 닫힘' { [Win]::Find($settingsTitle) -eq [IntPtr]::Zero } | Out-Null
-    }
+    Close-Settings
     $icon = Wait-For 10 '트레이 아이콘' { $rect = [Win]::TrayIcon($script:process.Id); if ($rect.R -gt $rect.L) { $rect } }
     $x = [int](($icon.L + $icon.R) / 2); $y = [int](($icon.T + $icon.B) / 2)
-    $hover = { foreach ($step in -2..2) { [Win]::SetCursorPos($x + $step, $y) | Out-Null; [Win]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
+    $hover = { foreach ($step in -2..2) { [Win]::Move($x + $step, $y); Start-Sleep -Milliseconds 40 } }
     & $hover
     try { Wait-For 5 '마우스를 올리면 위젯이 나타남' { [Win]::Find($widgetTitle) } | Out-Null }
-    catch { throw "$($_.Exception.Message) (아이콘 $($icon.L),$($icon.T)~$($icon.R),$($icon.B))" }
+    catch {
+        # 아래의 시험은 위젯이 떠 있어야 할 수 있다. 두 번째로 실행하면 다시 나타난다.
+        $reason = $_.Exception.Message
+        (Capture 'peek-failed').Dispose()
+        (Start-App).WaitForExit(10000) | Out-Null
+        throw "$reason (아이콘 $($icon.L),$($icon.T)~$($icon.R),$($icon.B))"
+    }
     Start-Sleep 1
     (Capture 'peek').Dispose()
     $peek = [Win]::Rect((Window $widgetTitle))
     if ($peek.B -gt $icon.T -or $peek.R -lt $icon.L) { throw "아이콘 옆이 아님: $($peek.L),$($peek.T)~$($peek.R),$($peek.B)" }
     if ([Win]::Foreground() -eq $script:process.Id) { throw '포커스를 가져감' }
     # 위젯으로 마우스를 옮겨도 남아 있고, 치우면 숨는다.
-    [Win]::SetCursorPos($peek.L + 100, $peek.B - 30) | Out-Null
+    [Win]::Move($peek.L + 100, $peek.B - 30)
     Start-Sleep 2
     if (& $hidden) { throw '위젯 위에 마우스가 있는데 숨음' }
-    [Win]::SetCursorPos(10, 10) | Out-Null
+    [Win]::Move(10, 10)
     Wait-For 5 '마우스를 치우면 숨음' $hidden | Out-Null
     & $hover
     Press $widgetTitle '계속 보이기'
-    [Win]::SetCursorPos(10, 10) | Out-Null
+    [Win]::Move(10, 10)
     Start-Sleep 2
     $after = [Win]::Rect((Window $widgetTitle))
     if ($after.L -ne $before.L -or $after.T -ne $before.T) { throw "원래 자리 $($before.L),$($before.T) 대신 $($after.L),$($after.T)" }
