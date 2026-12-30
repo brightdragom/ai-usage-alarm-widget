@@ -82,6 +82,8 @@ export const LAYOUTS = ["vertical", "horizontal"] as const;
 export const THEMES = ["system", "light", "dark"] as const;
 /** 초기화를 알릴 한도: 없음, 다 쓴 것만, 80% 넘게 쓴 것도, 모두. */
 export const RESET_ALERTS = ["off", "used_up", "high", "all"] as const;
+/** 설정에서 고를 수 있는 조회 간격(분). */
+export const POLL_MINUTES = [1, 2, 5, 10, 30] as const;
 export const PHONE_APPS = ["telegram", "ntfy"] as const;
 
 export type Size = (typeof SIZES)[number];

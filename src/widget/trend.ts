@@ -1,8 +1,8 @@
-import type { HistoryPoint, HistorySeries, UsageWindow } from "../usage/contract";
+import { type HistoryPoint, type HistorySeries, POLL_MINUTES, type UsageWindow } from "../usage/contract";
 
 const DAY = 24 * 60 * 60;
-/** 폴링이 몇 번 빠진 정도는 잇고, 이보다 길게 비면 선을 끊는다. */
-const MAX_GAP = 20 * 60;
+/** 이보다 길게 비면 선을 끊는다. 가장 긴 조회 간격에, `freshness.rs`가 다음 조회를 기다려 주는 5분을 더했다. */
+const MAX_GAP = (Math.max(...POLL_MINUTES) + 5) * 60;
 const SAME_PERIOD = 60;
 
 export interface Trend {
@@ -27,6 +27,16 @@ const samePeriod = (a: HistoryPoint, b: HistoryPoint) =>
   a.resetsAt === b.resetsAt ||
   (a.resetsAt !== null && b.resetsAt !== null && Math.abs(a.resetsAt - b.resetsAt) <= SAME_PERIOD);
 
+/**
+ * 사용량이 실제로 비워졌는지. 리셋 시각만 뒤로 밀리고 사용률은 그대로인 도구가 있어 시각만 보고 판단하지 않는다.
+ * 예고된 시각보다 이르면 크게 줄었을 때만 리셋으로 본다. `alerts.rs`의 `reset`과 같은 원칙이다.
+ */
+function wasReset(before: HistoryPoint, after: HistoryPoint): boolean {
+  if (samePeriod(before, after)) return false;
+  const due = before.resetsAt !== null && before.resetsAt <= after.observedAt + SAME_PERIOD;
+  return after.usedPercent < (due ? before.usedPercent : before.usedPercent / 2);
+}
+
 export function buildTrend({ points, forecast }: HistorySeries, span: number, now: number): Trend {
   // 이력은 폭에 맞춰 솎아서 오므로 간격이 span에 비례해 넓어진다.
   // 비용 API의 집계는 하루까지 늦을 수 있어 그동안은 이어서 그린다.
@@ -36,12 +46,13 @@ export function buildTrend({ points, forecast }: HistorySeries, span: number, no
   let previous: HistoryPoint | undefined;
   for (const point of points) {
     const segment = segments.at(-1);
-    if (previous && segment && samePeriod(previous, point) && point.observedAt - previous.observedAt <= maxGap) {
+    const reset = previous !== undefined && wasReset(previous, point);
+    if (previous && segment && !reset && point.observedAt - previous.observedAt <= maxGap) {
       segment.push(point);
     } else {
       segments.push([point]);
     }
-    if (previous && !samePeriod(previous, point)) {
+    if (previous && reset) {
       // 예고된 시각보다 일찍 리셋되는 경우도 있다. 두 측정 사이를 벗어나지 않게 한다.
       resets.push(Math.min(previous.resetsAt ?? point.observedAt, point.observedAt));
     }

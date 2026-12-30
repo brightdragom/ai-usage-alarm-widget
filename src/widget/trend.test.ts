@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { HistoryPoint } from "../usage/contract";
+import { type HistoryPoint, POLL_MINUTES } from "../usage/contract";
 import { buildTrend, nearestPoint, trendSpan } from "./trend";
 
 const NOW = 1_738_420_000;
@@ -30,10 +30,34 @@ test("리셋 시각이 1초 흔들리는 것은 리셋이 아니다", () => {
   expect(sizes([point(10, 5, NOW + HOUR), point(5, 6, NOW + HOUR + 1), point(0, 6, NOW + HOUR)])).toEqual([3]);
 });
 
+test("사용률이 그대로인데 리셋 시각만 밀리면 리셋이 아니다", () => {
+  const week = 7 * DAY;
+  const moved = build([point(15, 52, NOW + 2 * HOUR), point(10, 53, NOW + 2 * HOUR), point(5, 53, NOW + week), point(0, 54, NOW + week)]);
+  expect([moved.segments.length, moved.resets]).toEqual([1, []]);
+  // 예고된 시각이 지났는데도 줄지 않은 경우.
+  const overdue = build([point(10, 100, NOW - 7 * 60), point(5, 100, NOW + week)]);
+  expect([overdue.segments.length, overdue.resets]).toEqual([1, []]);
+  // 조회할 때마다 밀리는 경우. 조금 줄어든 것도 리셋은 아니다.
+  const sliding = build([10, 5, 0].map((ago) => point(ago, 40 + ago, NOW - ago * 60 + week)));
+  expect([sliding.segments.length, sliding.resets]).toEqual([1, []]);
+});
+
+test("리셋 시각을 처음 알게 된 것은 리셋이 아니다", () => {
+  const trend = build([point(10, 0, null), point(5, 3, NOW + HOUR)]);
+  expect([trend.segments.length, trend.resets]).toEqual([1, []]);
+});
+
 test("측정이 오래 비면 잇지 않는다", () => {
   const points = [point(120, 5, null), point(115, 6, null), point(30, 8, null)];
   expect(sizes(points)).toEqual([2, 1]);
   expect(sizes(points, 7 * DAY), "넓은 범위에서는 점 간격도 넓다").toEqual([3]);
+});
+
+test("고를 수 있는 가장 긴 간격으로 조회해도 선이 이어진다", () => {
+  // 조회 한 번이 몇 분 걸리면 측정 사이가 간격보다 조금 더 벌어진다.
+  const every = Math.max(...POLL_MINUTES) + 3;
+  expect(sizes([3, 2, 1, 0].map((polls) => point(polls * every, 10 - polls, null)))).toEqual([4]);
+  expect(sizes([point(every * 2, 5, null), point(0, 6, null)]), "한 번 빠지면 끊는다").toEqual([1, 1]);
 });
 
 test("월 예산은 한 달을 보여주고 집계가 하루 늦어도 잇는다", () => {
