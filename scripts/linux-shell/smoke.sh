@@ -44,17 +44,27 @@ cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
 {"theme":"light","apiBudgets":{"openai-api":100},"programs":{"claude-code":"$work/bin/claude","codex":"$work/bin/codex"}}
 JSON
 
-# 휴대폰 알림 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
+# ntfy와 텔레그램 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
+# 봇에게 말을 건 것처럼 하려면 started 파일을 만든다.
 export AI_USAGE_WIDGET_PHONE_URL=http://127.0.0.1:18080
 node -e '
   require("http").createServer((request, response) => {
     let body = "";
     request.on("data", (part) => (body += part)).on("end", () => {
-      require("fs").appendFileSync(process.argv[1], `${request.method} ${request.url} ${request.headers.at ?? "now"} ${body}\n`);
-      response.end("{}");
+      const fs = require("fs"), [log, started] = process.argv.slice(1), text = decodeURIComponent(body.replaceAll("+", " "));
+      if (request.url.endsWith("/getMe")) return response.end(`{"ok":true,"result":{"username":"my_usage_bot"}}`);
+      if (request.url.endsWith("/getUpdates")) {
+        const message = `{"update_id":1,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"}}}`;
+        return response.end(`{"ok":true,"result":[${fs.existsSync(started) ? message : ""}]}`);
+      }
+      fs.appendFileSync(log, `${request.method} ${request.url} ${request.headers.at ?? "now"} ${text}\n`);
+      response.end(`{"ok":true,"result":{}}`);
     });
   }).listen(18080, "127.0.0.1");
-' "$work/phone" & phone=$!
+' "$work/phone" "$work/started" & phone=$!
+# 브라우저를 대신해 열려고 한 주소를 적는다.
+mkdir "$work/browser" && printf '#!/bin/sh\necho "$1" >> "%s"\n' "$work/opened" > "$work/browser/xdg-open" && chmod +x "$work/browser/xdg-open"
+export PATH=$work/browser:$PATH
 
 # 앱이 운영체제에 실제로 보낸 알림을 엿듣는다.
 dbus-monitor --session "interface='org.freedesktop.Notifications'" > "$work/notifications" 2>&1 & monitor=$!
@@ -93,13 +103,13 @@ sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
 
 # Codex를 맨 위로 올린다.
-xdotool mousemove 397 771 click 1
+xdotool mousemove 397 758 click 1
 ordered() { tr -d ' \n' < "$AI_USAGE_WIDGET_DATA_DIR/settings.json" | grep -q '"providerOrder":\["codex","claude-code"'; }
 wait_for 5 ordered || fail "순서가 바뀌지 않음 (settings.png에서 화살표의 위치가 바뀌었는지 확인)"
 sleep 1
 
 # 맨 위로 온 Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
-xdotool mousemove 46 705 click 1
+xdotool mousemove 46 691 click 1
 sleep 1.5
 import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
 wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
@@ -172,7 +182,7 @@ kill "$pid"; wait_for 5 stopped "$pid" || fail "종료되지 않음"
 node -e '
   const fs = require("fs"), file = process.argv[1], settings = JSON.parse(fs.readFileSync(file));
   settings.position.x = 900;
-  fs.writeFileSync(file, JSON.stringify({ ...settings, layout: "horizontal", phoneAlerts: true }));
+  fs.writeFileSync(file, JSON.stringify({ ...settings, layout: "horizontal", phoneAlerts: true, phoneApp: "ntfy" }));
 ' "$AI_USAGE_WIDGET_DATA_DIR/settings.json"
 "$app" & pid=$!
 wide() { eval "$(geometry)"; [ "$WIDTH,$X,$Y" = 962,258,150 ]; }
@@ -188,9 +198,50 @@ sleep 2
 grep -qE "^POST /ai(-[a-z1-9]{4}){3} $(date -d "$soon" +%s) AI 사용 한도가 초기화됐습니다\$" "$work/phone" && [ "$(wc -l < "$work/phone")" = 1 ] ||
   { cat "$work/phone"; fail "휴대폰 알림의 내용이나 횟수가 다름"; }
 
-# 휴대폰 알림을 켠 설정 화면.
+# ntfy로 받는 설정 화면.
 xdotool mousemove $((X + WIDTH - 54)) $((Y + 20)) click 1
 wait_for 15 window "AI Usage Widget 설정" || fail "가로 배치에서 설정 창이 열리지 않음"
 sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/phone.png"
+
+# 텔레그램으로 바꾼다. 봇의 토큰을 넣고, 봇에게 말을 걸면 연결된다.
+kill "$pid"; wait_for 5 stopped "$pid" || fail "종료되지 않음"
+rm "$work/phone"
+node -e '
+  const fs = require("fs"), file = process.argv[1], settings = JSON.parse(fs.readFileSync(file));
+  fs.writeFileSync(file, JSON.stringify({ ...settings, phoneApp: "telegram" }));
+' "$AI_USAGE_WIDGET_DATA_DIR/settings.json"
+"$app" & pid=$!
+wait_for 20 wide || fail "텔레그램으로 바꾼 뒤 위젯이 뜨지 않음"
+sleep 2
+xdotool mousemove $((X + WIDTH - 54)) $((Y + 20)) click 1
+wait_for 15 window "AI Usage Widget 설정" || fail "텔레그램으로 바꾼 뒤 설정 창이 열리지 않음"
+settings_window=$(window "AI Usage Widget 설정")
+xdotool windowsize "$settings_window" 460 900
+sleep 2
+import -window "$settings_window" "$out/telegram.png"
+xdotool mousemove 90 670 click 1
+wait_for 5 grep -qx 'https://t.me/BotFather' "$work/opened" || fail "BotFather를 열지 않음 (telegram.png에서 버튼의 위치가 바뀌었는지 확인)"
+token=123456:test-token_test-token_test-token
+xdotool mousemove 150 731 click 1
+xdotool type "$token"
+xdotool key Return
+sleep 4
+import -window "$settings_window" "$out/telegram-waiting.png"
+! setting my_usage_bot || fail "봇에게 말을 걸기 전에 연결함"
+touch "$work/started"
+wait_for 10 setting '"telegramBot": "my_usage_bot"' || fail "봇에게 말을 걸어도 연결되지 않음"
+sleep 1
+import -window "$settings_window" "$out/telegram-connected.png"
+hello="POST /bot$token/sendMessage now chat_id=42&text="
+grep -qF "${hello}AI Usage Widget과 연결했습니다" "$work/phone" || { cat "$work/phone"; fail "연결한 뒤 인사를 보내지 않음"; }
+! grep -rqF "$token" "$AI_USAGE_WIDGET_DATA_DIR" || fail "데이터 폴더에 토큰이 남음"
+# 한도를 다 쓴 뒤 다음 기간이 시작된 것처럼 보낸다.
+usage 100 18000 >/dev/null
+wait_for 3 grep -q '"claude-code/five_hour":{"used":100' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다시 다 쓴 한도가 기록되지 않음"
+[ "$(wc -l < "$work/phone")" = 1 ] || { cat "$work/phone"; fail "초기화되기 전에 텔레그램으로 보냄"; }
+usage 2 36000 >/dev/null
+wait_for 5 grep -qxF "${hello}AI 사용 한도가 초기화됐습니다" "$work/phone" || { cat "$work/phone"; fail "초기화를 텔레그램으로 알리지 않음"; }
+sleep 2
+[ "$(wc -l < "$work/phone")" = 2 ] || { cat "$work/phone"; fail "같은 초기화를 여러 번 알림"; }
 echo "통과"

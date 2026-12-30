@@ -21,6 +21,11 @@ export interface Source {
   setConnected: (connected: boolean) => Promise<Connection>;
   /** 휴대폰에 시험 알림을 보낸다. */
   testPhoneAlert: () => Promise<void>;
+  /** 봇의 아이디를 돌려준다. 사용자가 봇에게 말을 걸기 전이면 아직 연결되지 않으므로 다시 부른다. */
+  connectTelegram: (token: string) => Promise<string>;
+  disconnectTelegram: () => Promise<Settings>;
+  /** 텔레그램의 대화를 브라우저로 연다. */
+  openTelegram: (name: string) => Promise<void>;
   openSettings: () => Promise<void>;
   /** 앱의 버전. */
   version: () => Promise<string>;

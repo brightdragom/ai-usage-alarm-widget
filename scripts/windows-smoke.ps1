@@ -142,6 +142,26 @@ function Expand($title, $name) {
     $element = Wait-For 20 "'$name' 찾기" { Elements $title | Where-Object { $_.Current.Name -eq $name -and $_.GetSupportedPatterns() -contains $pattern } | Select-Object -First 1 }
     $element.GetCurrentPattern($pattern).Expand()
 }
+function Choose($name, $key) {
+    if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
+    (Element $settingsTitle $name 'ComboBox').SetFocus()
+    [Windows.Forms.SendKeys]::SendWait($key)
+}
+function Enter-Secret($name, $value) { (Element $settingsTitle $name 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value) }
+function Stored-Secret($name) { cmdkey /list | Select-String "$name\.dev\.ai-usage-widget" | Select-Object -First 1 }
+# 앱이 쓰는 폴더의 파일에 비밀 값이 남았으면 멈춘다.
+function Assert-NotInFiles($value) {
+    $leaks = Get-ChildItem $data, "$env:LOCALAPPDATA\dev.ai-usage-widget.desktop" -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
+        try {
+            $stream = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+            $bytes = [IO.MemoryStream]::new(); $stream.CopyTo($bytes); $stream.Dispose()
+            $raw = $bytes.ToArray()
+            [Text.Encoding]::Latin1.GetString($raw).Contains($value) -or [Text.Encoding]::Unicode.GetString($raw).Contains($value)
+        } catch { $false }
+    }
+    if ($leaks) { throw "파일에 비밀 값이 남음: $($leaks.FullName -join ', ')" }
+}
+function Phone-Log { @(Get-Content $phoneLog -Encoding utf8) }
 function Switch-Box($title, $name) { (Element $title $name 'CheckBox').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
 function Start-App { Start-Process $app -PassThru }
 function Stop-App {
@@ -169,21 +189,30 @@ Window 'backdrop' 30 | Out-Null
 New-Item -ItemType Directory -Force "$work\bin" | Out-Null
 $soon = [DateTimeOffset]::UtcNow.AddMinutes(80)
 $later = [DateTimeOffset]::UtcNow.AddHours(20)
-# 휴대폰 알림 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
+# ntfy와 텔레그램 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
+# 봇에게 말을 건 것처럼 하려면 $botStarted 파일을 만든다.
 $env:AI_USAGE_WIDGET_PHONE_URL = 'http://127.0.0.1:18080'
 $phoneLog = "$work\phone.txt"
 New-Item -ItemType File -Force $phoneLog | Out-Null
-$phoneServer = Start-Job -ArgumentList $phoneLog {
-    param($log)
+$botStarted = "$work\bot-started"
+$botToken = '123456:test-token_test-token_test-token'
+$phoneServer = Start-Job -ArgumentList $phoneLog, $botStarted {
+    param($log, $started)
     $listener = [Net.HttpListener]::new()
     $listener.Prefixes.Add('http://127.0.0.1:18080/')
     $listener.Start()
     while ($true) {
         $context = $listener.GetContext()
         $body = [IO.StreamReader]::new($context.Request.InputStream, [Text.Encoding]::UTF8).ReadToEnd()
+        $path = $context.Request.Url.AbsolutePath
+        $result = '{}'
+        if ($path.EndsWith('/getMe')) { $result = '{"username":"my_usage_bot"}' }
+        elseif ($path.EndsWith('/getUpdates')) {
+            $result = if (Test-Path $started) { '[{"update_id":1,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"}}}]' } else { '[]' }
+        }
         # Add-Content는 읽는 쪽과 겹치면 실패할 수 있다.
-        [IO.File]::AppendAllText($log, "$($context.Request.Url.AbsolutePath) $($context.Request.Headers['At'] ?? 'now') $body`n")
-        $context.Response.Close()
+        else { [IO.File]::AppendAllText($log, "$path $($context.Request.Headers['At'] ?? 'now') $([Net.WebUtility]::UrlDecode($body))`n") }
+        $context.Response.Close([Text.Encoding]::UTF8.GetBytes("{`"ok`":true,`"result`":$result}"), $false)
     }
 }
 # 공식 설치 폴더에 두고 경로를 지정하지 않아 자동으로 찾는지 본다. npm으로 설치한 CLI처럼 .cmd 래퍼가 node를 부르게 한다.
@@ -357,47 +386,59 @@ Check '도구의 순서를 바꾸면 위젯에 바로 반영' {
     Press $settingsTitle 'Claude Code 위로'
     Wait-For 5 '되돌림' { (& $first) -eq 'claude-code' } | Out-Null
 }
-Check '휴대폰 알림을 켜면 초기화 시각에 맞춰 맡기고, 시험 알림을 보냄' {
-    $sent = { @(Get-Content $phoneLog -Encoding utf8) }
-    if (& $sent) { throw '켜지 않았는데 보냄' }
-    $box = '초기화를 휴대폰으로도 알림'
-    Switch-Box $settingsTitle $box
-    Wait-For 15 '예약' { & $sent } | Out-Null
+Check 'ntfy로 받으면 초기화 시각에 맞춰 맡기고, 시험 알림을 보냄' {
+    if (Phone-Log) { throw '켜지 않았는데 보냄' }
+    Switch-Box $settingsTitle '초기화를 휴대폰으로도 알림'
+    Choose '휴대폰에서 받을 앱' 'n'
+    Wait-For 15 '예약' { Phone-Log } | Out-Null
     $topic = (Settings).phoneTopic
     if ($topic -notmatch '^ai(-[a-z1-9]{4}){3}$') { throw "채널 이름이 다름: $topic" }
     Wait-Text $settingsTitle $topic 5
     # 도구 이름과 사용률은 보내지 않는다.
     $expected = "/$topic $($soon.ToUnixTimeSeconds()) AI 사용 한도가 초기화됐습니다"
-    $first = @(& $sent)[0]
+    $first = @(Phone-Log)[0]
     if ($first -ne $expected) { throw "보낸 내용이 다름: $first" }
     Capture 'phone' | ForEach-Object Dispose
     Press $settingsTitle '시험 알림 보내기'
     Wait-Text $settingsTitle '보냈습니다' 15
-    $last = @(& $sent)[-1]
+    $last = @(Phone-Log)[-1]
     if ($last -notmatch "^/$topic now 시험 알림입니다") { throw "시험 알림이 다름: $last" }
-    Switch-Box $settingsTitle $box
-    Wait-For 5 '끄기 저장' { -not (Settings).phoneAlerts } | Out-Null
+}
+Check '텔레그램 봇에게 말을 걸면 연결되고, 토큰은 자격 증명 관리자에만 저장' {
+    Choose '휴대폰에서 받을 앱' '텔'
+    Press $settingsTitle 'BotFather 열기'
+    Wait-For 30 '브라우저에서 BotFather가 열림' { Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(msedge|chrome|firefox)\.exe$' -and $_.CommandLine -match 'https://t\.me/BotFather' } } | Out-Null
+    Stop-Process -Name msedge, chrome, firefox -Force -ErrorAction SilentlyContinue
+    Enter-Secret '텔레그램 봇 토큰' $botToken
+    Press $settingsTitle '텔레그램 연결'
+    Wait-Text $settingsTitle '@my_usage_bot을 열고 시작을 누르세요'
+    if ((Settings).telegramBot) { throw '봇에게 말을 걸기 전에 연결함' }
+    Capture 'telegram' | ForEach-Object Dispose
+    New-Item -ItemType File $botStarted | Out-Null
+    Wait-Text $settingsTitle '@my_usage_bot에 연결되어 있습니다'
+    $stored = Stored-Secret 'telegram'
+    if (-not $stored) { throw '자격 증명 관리자에 없음' }
+    Assert-NotInFiles $botToken
+    Press $settingsTitle '시험 알림 보내기'
+    Wait-Text $settingsTitle '보냈습니다' 15
+    $hello, $test = @(Phone-Log)[-2, -1]
+    $prefix = "/bot$botToken/sendMessage now chat_id=42&text="
+    if ($hello -ne "${prefix}AI Usage Widget과 연결했습니다. 한도가 초기화되면 여기로 알려 드립니다") { throw "인사가 다름: $hello" }
+    if (-not $test.StartsWith("${prefix}시험 알림입니다")) { throw "시험 알림이 다름: $test" }
+    $stored.Line.Trim()
 }
 Check 'API 키를 자격 증명 관리자에만 저장하고 지움' {
     $key = 'not-a-real-key-2f9c'
-    (Element $settingsTitle 'OpenAI API Admin 키' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($key)
+    Enter-Secret 'OpenAI API Admin 키' $key
     Press $settingsTitle '등록'
     Wait-Text $settingsTitle '키 삭제'
-    $stored = cmdkey /list | Select-String 'ai-usage-widget'
+    $stored = Stored-Secret 'openai-api'
     if (-not $stored) { throw '자격 증명 관리자에 없음' }
     Wait-Text $settingsTitle '비용을 볼 권한이 없습니다' 40
-    $leaks = Get-ChildItem $data, "$env:LOCALAPPDATA\dev.ai-usage-widget.desktop" -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
-        try {
-            $stream = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite, Delete')
-            $bytes = [IO.MemoryStream]::new(); $stream.CopyTo($bytes); $stream.Dispose()
-            $raw = $bytes.ToArray()
-            [Text.Encoding]::Latin1.GetString($raw).Contains($key) -or [Text.Encoding]::Unicode.GetString($raw).Contains($key)
-        } catch { $false }
-    }
-    if ($leaks) { throw "파일에 키가 남음: $($leaks.FullName -join ', ')" }
+    Assert-NotInFiles $key
     Press $settingsTitle '키 삭제'
-    Wait-For 10 '자격 증명 삭제' { -not (cmdkey /list | Select-String 'ai-usage-widget') } | Out-Null
-    ($stored | Select-Object -First 1).Line.Trim()
+    Wait-For 10 '자격 증명 삭제' { -not (Stored-Secret 'openai-api') } | Out-Null
+    $stored.Line.Trim()
 }
 Check 'Claude Code statusline 연결과 해제' {
     Expand $settingsTitle '고급'
@@ -436,6 +477,17 @@ Check '사용률, 초기화, 7일 한도 하루 전 알림이 Windows 알림 센
     }
     try { Wait-For 10 '알림 세 가지' { $toasts = & $read; $toasts -match 'Claude Code 사용률' -and $toasts -match '5시간 한도 · 사용 100% → 3%' -and $toasts -match 'Claude Code 7일 한도가 하루 안에 초기화됩니다' } | Out-Null }
     catch { throw "$($_.Exception.Message): $((& $read) -replace '\s+', ' ')" }
+}
+Check '초기화되면 텔레그램으로 한 번 알리고, 해제하면 토큰을 지움' {
+    $reset = { @(Phone-Log | Where-Object { $_ -eq "/bot$botToken/sendMessage now chat_id=42&text=AI 사용 한도가 초기화됐습니다" }).Count }
+    Wait-For 10 '초기화 소식' { (& $reset) -gt 0 } | Out-Null
+    Start-Sleep 2
+    if ((& $reset) -ne 1) { throw "$(& $reset)번 보냄" }
+    Press $settingsTitle '텔레그램 연결 해제'
+    Wait-For 10 '자격 증명 삭제' { -not (Stored-Secret 'telegram') } | Out-Null
+    Wait-For 5 '연결 해제 저장' { -not (Settings).telegramBot } | Out-Null
+    Switch-Box $settingsTitle '초기화를 휴대폰으로도 알림'
+    Wait-For 5 '끄기 저장' { -not (Settings).phoneAlerts } | Out-Null
 }
 Check '닫으면 숨고, 다시 실행하면 나타남' {
     [Win]::PostMessage((Window $widgetTitle), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
@@ -496,11 +548,6 @@ function Close-Settings {
     if ($window -eq [IntPtr]::Zero) { return }
     [Win]::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
     Wait-For 5 '설정 창 닫힘' { [Win]::Find($settingsTitle) -eq [IntPtr]::Zero } | Out-Null
-}
-function Choose($name, $key) {
-    if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
-    (Element $settingsTitle $name 'ComboBox').SetFocus()
-    [Windows.Forms.SendKeys]::SendWait($key)
 }
 Check '그래프를 접으면 창이 줄고 펼치면 돌아옴' {
     $height = { $rect = [Win]::Rect((Window $widgetTitle)); $rect.B - $rect.T }

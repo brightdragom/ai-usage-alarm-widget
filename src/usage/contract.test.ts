@@ -9,6 +9,7 @@ import {
   type HistorySeries,
   LAYOUTS,
   PERIODS,
+  PHONE_APPS,
   REASONS,
   type Settings,
   SIZES,
@@ -64,7 +65,9 @@ const settingsKeys: Record<keyof Settings, true> = {
   resetAlerts: true,
   earlyResetAlerts: true,
   phoneAlerts: true,
+  phoneApp: true,
   phoneTopic: true,
+  telegramBot: true,
   hiddenProviders: true,
   providerOrder: true,
   collapsedTrends: true,
@@ -99,4 +102,5 @@ test("이력과 설정의 필드 이름이 예시와 같다", () => {
   expect(SIZES).toContain(settingsExample.size);
   expect(LAYOUTS).toContain(settingsExample.layout);
   expect(THEMES).toContain(settingsExample.theme);
+  expect(PHONE_APPS).toContain(settingsExample.phoneApp);
 });

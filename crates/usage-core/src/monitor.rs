@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
-use crate::alerts::{Alert, AlertKind, Alerts, Rules};
+use crate::alerts::{Alert, AlertKind, Alerts, Rules, same_period};
 use crate::collect::{Config, collect, unix_now};
 use crate::connect::{self, ConnectError, ConnectStep};
 use crate::history::{History, HistorySeries};
-use crate::phone;
+use crate::phone::{self, Target, ntfy, telegram};
 use crate::process::WAIT_POLL;
 use crate::provider::Provider;
 use crate::settings::Settings;
@@ -22,9 +22,10 @@ const TICK: Duration = Duration::from_secs(1);
 /// 연결한 뒤 첫 조회가 끝났는지 확인하는 간격.
 const CONNECT_POLL: Duration = Duration::from_millis(100);
 
-const PHONE_TIMEOUT: Duration = Duration::from_secs(15);
-/// 휴대폰 알림을 맡기지 못했을 때 다시 해 보기까지의 간격.
+/// 휴대폰으로 보내지 못했을 때 다시 해 보기까지의 간격.
 const PHONE_RETRY_SECS: i64 = 5 * 60;
+/// 이만큼 지나도록 보내지 못한 소식은 버린다.
+const PHONE_GIVE_UP_SECS: i64 = 60 * 60;
 
 /// 버려지면 조회를 멈춘다. 이미 실행 중인 CLI는 끝나거나 시간이 다 되면 정리된다.
 pub struct Monitor {
@@ -45,19 +46,24 @@ struct State {
     connecting: BTreeMap<&'static str, Connecting>,
 }
 
+#[derive(Default)]
 struct Phone {
-    /// 켜 두었을 때만 있다.
-    topic: Option<String>,
+    /// 켜고 연결했을 때만 있다.
+    target: Option<Target>,
     sending: bool,
     retry_at: i64,
+    /// 아직 보내지 못한 초기화 소식이 생긴 시각.
+    unsent_since: Option<i64>,
+    /// 맡기지 않고 바로 보내기로 한 마지막 초기화의 예정 시각.
+    told: Option<i64>,
 }
 
 impl Phone {
-    fn topic(settings: &Settings) -> Option<String> {
-        settings
-            .phone_topic
-            .clone()
-            .filter(|_| settings.phone_alerts)
+    fn new(settings: &Settings) -> Self {
+        Self {
+            target: Target::new(settings),
+            ..Self::default()
+        }
     }
 }
 
@@ -90,11 +96,7 @@ impl Monitor {
                 tracker: Tracker::new(config.data_dir.clone(), history, settings),
                 alerts: Alerts::load(&config.data_dir),
                 rules: Rules::new(settings),
-                phone: Phone {
-                    topic: Phone::topic(settings),
-                    sending: false,
-                    retry_at: 0,
-                },
+                phone: Phone::new(settings),
                 connecting: BTreeMap::new(),
                 config,
             }),
@@ -127,7 +129,10 @@ impl Monitor {
         let changed = state.config.apply(settings);
         state.tracker.apply(settings, unix_now());
         state.rules = Rules::new(settings);
-        state.phone.topic = Phone::topic(settings);
+        let phone = Phone::new(settings);
+        if state.phone.target != phone.target {
+            state.phone = phone;
+        }
         for provider in changed {
             state.tracker.restart(provider);
         }
@@ -144,17 +149,15 @@ impl Monitor {
     /// 휴대폰에 시험 알림을 보낸다. 켜 두지 않았으면 아무것도 하지 않는다.
     pub fn test_phone(&self) -> Result<(), String> {
         let state = self.shared.lock();
-        let (topic, base) = (state.phone.topic.clone(), state.config.phone_base.clone());
+        let (target, config) = (state.phone.target.clone(), state.config.clone());
         drop(state);
-        topic.map_or(Ok(()), |topic| {
-            phone::send(
-                base.as_deref(),
-                &topic,
-                phone::TEST_TEXT,
-                None,
-                PHONE_TIMEOUT,
-            )
-        })
+        target.map_or(Ok(()), |target| target.send(&config, phone::TEST_TEXT))
+    }
+
+    /// 텔레그램 봇의 토큰을 확인한다. 봇에게 말을 건 사람이 있으면 저장할 값도 돌려준다.
+    pub fn find_telegram(&self, token: &str) -> Result<telegram::Bot, String> {
+        let base = self.shared.lock().config.phone_base.clone();
+        telegram::connect(base.as_deref(), token, phone::TIMEOUT)
     }
 
     /// 도구를 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 몇 분이고 돌아오지 않는다.
@@ -276,60 +279,77 @@ impl Shared {
         }
     }
 
-    /// 앞으로 초기화될 한도는 그 시각에 맞춰 맡겨 두고, 맡기지 못한 채 초기화된 것은 바로 보낸다.
+    /// 맡길 수 있으면 앞으로 초기화될 시각에 맞춰 맡겨 두고, 맡기지 않은 채 초기화된 것은 바로 보낸다.
     fn tell_phone(self: &Arc<Self>, state: &mut State, alerts: &[Alert], now: i64) {
-        let Some(topic) = state.phone.topic.clone() else {
+        let State {
+            phone,
+            alerts: record,
+            ..
+        } = state;
+        let Some(target) = phone.target.clone() else {
             return;
         };
-        let missed = alerts.iter().any(|alert| match alert.kind {
-            AlertKind::Reset { at, .. } => at.is_none_or(|at| !state.alerts.is_scheduled(at)),
-            _ => false,
-        });
-        let waiting = state.phone.sending || now < state.phone.retry_at;
-        let upcoming = if waiting {
-            Vec::new()
+        let can_schedule = matches!(target, Target::Ntfy { .. });
+        for alert in alerts {
+            let AlertKind::Reset { at, .. } = alert.kind else {
+                continue;
+            };
+            // 문구에 도구 이름이 없으므로 함께 초기화된 한도는 한 번만 알리면 된다.
+            let known = at.is_some_and(|at| {
+                phone
+                    .told
+                    .is_some_and(|told| same_period(Some(told), Some(at)))
+                    || (can_schedule && record.is_scheduled(at))
+            });
+            if !known {
+                phone.told = at;
+                phone.unsent_since.get_or_insert(now);
+            }
+        }
+        phone.unsent_since = phone
+            .unsent_since
+            .filter(|since| now - since <= PHONE_GIVE_UP_SECS);
+        if phone.sending || now < phone.retry_at {
+            return;
+        }
+        let upcoming = if can_schedule {
+            record.to_schedule(state.tracker.shown(), &state.rules, now)
         } else {
-            state
-                .alerts
-                .to_schedule(state.tracker.shown(), &state.rules, now)
+            Vec::new()
         };
-        if !missed && upcoming.is_empty() {
+        let unsent = phone.unsent_since.is_some();
+        if !unsent && upcoming.is_empty() {
             return;
         }
 
-        state.phone.sending |= !upcoming.is_empty();
-        let base = state.config.phone_base.clone();
+        phone.sending = true;
+        let config = state.config.clone();
         let shared = Arc::clone(self);
         thread::spawn(move || {
-            let send = |at| {
-                let result = phone::send(
-                    base.as_deref(),
-                    &topic,
-                    phone::RESET_TEXT,
-                    at,
-                    PHONE_TIMEOUT,
-                );
-                result
-                    .inspect_err(|error| eprintln!("휴대폰으로 알리지 못함: {error}"))
-                    .is_ok()
-            };
-            if missed {
-                send(None);
+            let log = |error: &String| eprintln!("휴대폰으로 알리지 못함: {error}");
+            let mut failed = false;
+            if unsent {
+                let result = target.send(&config, phone::RESET_TEXT).inspect_err(log);
+                if result.is_ok() {
+                    shared.lock().phone.unsent_since = None;
+                }
+                failed |= result.is_err();
             }
-            if upcoming.is_empty() {
-                return;
-            }
-            let mut retry_at = 0;
-            for (key, at) in upcoming {
-                if send(Some(at)) {
-                    shared.lock().alerts.scheduled(key, at);
-                } else {
-                    retry_at = now + PHONE_RETRY_SECS;
+            if let Target::Ntfy { topic } = &target {
+                let base = config.phone_base.as_deref();
+                for (key, at) in upcoming {
+                    let text = phone::RESET_TEXT;
+                    let result = ntfy::send(base, topic, text, Some(at), phone::TIMEOUT);
+                    if result.inspect_err(log).is_ok() {
+                        shared.lock().alerts.scheduled(key, at);
+                    } else {
+                        failed = true;
+                    }
                 }
             }
-            let mut state = shared.lock();
-            state.phone.sending = false;
-            state.phone.retry_at = retry_at;
+            let phone = &mut shared.lock().phone;
+            phone.sending = false;
+            phone.retry_at = if failed { now + PHONE_RETRY_SECS } else { 0 };
         });
     }
 }
@@ -340,6 +360,8 @@ mod tests {
     use crate::api::tests::{openai_page, server};
     use crate::locate::Locator;
     use crate::secret::ApiKey;
+    #[cfg(unix)]
+    use crate::settings::PhoneApp;
     #[cfg(unix)]
     use crate::snapshot::Reason;
     use std::time::Instant;
@@ -434,6 +456,7 @@ mod tests {
         assert!(requests.try_recv().is_err(), "켜지 않았는데 보냄");
 
         settings.phone_alerts = true;
+        settings.phone_app = PhoneApp::Ntfy;
         settings.phone_topic = Some("ai-test".into());
         monitor.apply(&settings);
         let wait = Duration::from_secs(10);
@@ -456,6 +479,76 @@ mod tests {
         assert!(requests.recv_timeout(wait).unwrap().contains("시험 알림"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn telegram_is_told_after_the_reset_and_again_if_it_failed() {
+        use crate::phone::telegram::{SECRET, tests::TOKEN};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let reset = unix_now() + 7200;
+        let at = |secs| jiff::Timestamp::from_second(secs).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+            cd "$(dirname "$0")"
+            usage() {{ echo '{{"type":"assistant","usage_report":{{"rate_limits":{{"limits":[{{"kind":"session","group":"session","percent":'$1',"resets_at":"'$2'","scope":null}}]}}}}}}'; }}
+            case "$1" in
+            auth) echo '{{"loggedIn":true,"authMethod":"claude.ai"}}';;
+            *) [ -e reset ] && usage 2 {} || usage 84 {};;
+            esac
+        "#,
+            at(reset + 18_000),
+            at(reset)
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (base, requests) = server(vec![
+            ("500 Internal Server Error", String::new()),
+            ("200 OK", r#"{"ok":true,"result":{}}"#.to_owned()),
+        ]);
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        config.phone_base = Some(base);
+        config.secret = |name| ApiKey::parse(&format!("{TOKEN}/42")).filter(|_| name == SECRET);
+
+        let mut settings = Settings {
+            phone_alerts: true,
+            phone_app: PhoneApp::Telegram,
+            ..Settings::default()
+        };
+        let monitor = Monitor::start(config, &settings, |_| {}).unwrap();
+        monitor.test_phone().unwrap();
+        settings.telegram_bot = Some("my_usage_bot".into());
+        monitor.apply(&settings);
+        let used = |percent| {
+            monitor.snapshots().iter().any(|s| {
+                let window = s.windows.first();
+                window.is_some_and(|w| w.used_percent == Some(percent))
+            })
+        };
+        wait_until("첫 조회", || used(84.0));
+        thread::sleep(Duration::from_millis(1200));
+        assert!(requests.try_recv().is_err(), "초기화되기 전에 보냄");
+
+        std::fs::write(dir.path().join("reset"), "").unwrap();
+        monitor.refresh();
+        let wait = Duration::from_secs(10);
+        let expected = format!("POST /bot{TOKEN}/sendMessage ");
+        assert!(requests.recv_timeout(wait).unwrap().starts_with(&expected));
+        let retry_at = || monitor.shared.lock().phone.retry_at;
+        wait_until("실패 기록", || retry_at() > 0);
+        monitor.shared.lock().phone.retry_at = 0;
+        let request = requests.recv_timeout(wait).unwrap();
+        assert!(request.contains("chat_id=42&text=AI"), "{request}");
+        assert!(!request.to_lowercase().contains("claude"), "{request}");
+        wait_until("보낸 기록", || {
+            monitor.shared.lock().phone.unsent_since.is_none()
+        });
+        thread::sleep(Duration::from_millis(1200));
+        assert!(requests.try_recv().is_err(), "같은 초기화를 두 번 알림");
+    }
+
     #[test]
     fn api_history_restarts_when_the_budget_or_key_changes() {
         let dir = tempfile::tempdir().unwrap();
@@ -464,7 +557,7 @@ mod tests {
         let mut config = Config::from_env().unwrap();
         config.data_dir = dir.path().to_owned();
         config.locator = Locator::only(dir.path());
-        config.api_key = |_| ApiKey::parse("test-key");
+        config.secret = |_| ApiKey::parse("test-key");
         config.api_base = Some(base);
 
         let mut settings = Settings::default();

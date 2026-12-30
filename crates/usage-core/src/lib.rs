@@ -33,10 +33,11 @@ pub use forecast::Forecast;
 pub use freshness::STALE_AFTER_SECS;
 pub use history::{History, HistoryPoint, HistorySeries};
 pub use monitor::{Event, Monitor};
+pub use phone::telegram::{Bot as TelegramBot, SECRET as TELEGRAM_SECRET, link as telegram_link};
 pub use placement::{Area, Position, Screen, WindowSize, beside, describe, place};
 pub use provider::{Provider, antigravity, claude_code, codex, spend};
 pub use secret::ApiKey;
-pub use settings::{Layout, ResetAlerts, Settings, Theme, WidgetSize};
+pub use settings::{Layout, PhoneApp, ResetAlerts, Settings, Theme, WidgetSize};
 pub use snapshot::{
     Credits, Period, Reason, SchemaVersion, Source, Status, Unit, UsageSnapshot, UsageWindow,
 };

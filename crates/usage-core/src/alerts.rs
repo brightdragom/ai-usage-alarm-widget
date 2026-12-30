@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::file;
-use crate::phone;
+use crate::phone::ntfy;
 use crate::provider::Provider;
 use crate::settings::{ResetAlerts, Settings};
 use crate::snapshot::{Status, UsageSnapshot, UsageWindow};
@@ -287,7 +287,7 @@ impl Alerts {
                 .iter()
                 .any(|(_, other)| same_period(Some(*other), Some(at)));
             if is_worth_telling(rounded(used), rules.reset)
-                && phone::can_schedule(at, now)
+                && ntfy::can_schedule(at, now)
                 && !blocked
                 && !waiting
                 && !repeated
@@ -370,7 +370,7 @@ fn blockers<'a>(
     })
 }
 
-fn same_period(a: Option<i64>, b: Option<i64>) -> bool {
+pub(crate) fn same_period(a: Option<i64>, b: Option<i64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => (a - b).abs() <= SAME_PERIOD_SECS,
         // 리셋 시각을 모르면 사용률이 내려갈 때까지 같은 주기로 본다.

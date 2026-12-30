@@ -1,10 +1,8 @@
-//! API 키를 OS 보안 저장소(macOS 키체인, Windows 자격 증명 관리자)에만 둔다.
+//! API 키와 텔레그램 봇의 토큰을 OS 보안 저장소(macOS 키체인, Windows 자격 증명 관리자)에만 둔다.
 //!
 //! 여기서 다루는 것은 사용자가 이 앱에 직접 입력한 키뿐이다. 다른 도구가 저장한 항목은 읽지 않는다.
 
 use std::fmt;
-
-use crate::provider::Provider;
 
 /// 로그나 오류 메시지에 섞여 나가지 않도록 내용을 숨긴다.
 #[derive(Clone, PartialEq, Eq)]
@@ -35,50 +33,59 @@ pub use store::{delete, read, save};
 mod store {
     use keyring::{Entry, Error};
 
-    use super::{ApiKey, Provider};
+    use super::ApiKey;
 
     const SERVICE: &str = "dev.ai-usage-widget.desktop";
 
-    fn entry(provider: Provider) -> Result<Entry, String> {
-        Entry::new(SERVICE, provider.id()).map_err(|error| error.to_string())
+    fn entry(name: &str) -> Result<Entry, String> {
+        Entry::new(SERVICE, name).map_err(|error| error.to_string())
     }
 
     /// 저장된 키가 없거나 읽을 수 없으면 `None`.
-    pub fn read(provider: Provider) -> Option<ApiKey> {
-        ApiKey::parse(&entry(provider).ok()?.get_password().ok()?)
+    pub fn read(name: &str) -> Option<ApiKey> {
+        ApiKey::parse(&entry(name).ok()?.get_password().ok()?)
     }
 
-    pub fn save(provider: Provider, key: &ApiKey) -> Result<(), String> {
-        entry(provider)?
+    pub fn save(name: &str, key: &ApiKey) -> Result<(), String> {
+        entry(name)?
             .set_password(key.expose())
             .map_err(|error| error.to_string())
     }
 
-    pub fn delete(provider: Provider) -> Result<(), String> {
-        match entry(provider)?.delete_credential() {
+    pub fn delete(name: &str) -> Result<(), String> {
+        match entry(name)?.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
         }
     }
 }
 
-/// Linux는 개발용이라 보안 저장소를 연결하지 않는다. 대신 파일에 적는 일은 없다.
+/// Linux는 개발용이라 보안 저장소를 연결하지 않는다. 파일에 적는 대신 앱이 켜져 있는 동안만 기억한다.
 #[cfg(not(any(windows, target_os = "macos")))]
 mod store {
-    use super::{ApiKey, Provider};
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
-    const UNSUPPORTED: &str = "이 운영체제에서는 키를 저장할 수 없습니다";
+    use super::ApiKey;
 
-    pub fn read(_: Provider) -> Option<ApiKey> {
-        None
+    static KEYS: Mutex<BTreeMap<String, ApiKey>> = Mutex::new(BTreeMap::new());
+
+    fn keys() -> MutexGuard<'static, BTreeMap<String, ApiKey>> {
+        KEYS.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn save(_: Provider, _: &ApiKey) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
+    pub fn read(name: &str) -> Option<ApiKey> {
+        keys().get(name).cloned()
     }
 
-    pub fn delete(_: Provider) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
+    pub fn save(name: &str, key: &ApiKey) -> Result<(), String> {
+        keys().insert(name.to_owned(), key.clone());
+        Ok(())
+    }
+
+    pub fn delete(name: &str) -> Result<(), String> {
+        keys().remove(name);
+        Ok(())
     }
 }
 

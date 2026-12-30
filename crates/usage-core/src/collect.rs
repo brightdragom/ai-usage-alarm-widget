@@ -44,7 +44,8 @@ pub struct Config {
     pub now: fn() -> i64,
     /// 키를 등록한 API와 월 예산.
     budgets: Vec<(Provider, Option<f64>)>,
-    pub(crate) api_key: fn(Provider) -> Option<ApiKey>,
+    /// 보안 저장소에서 읽는다. API는 도구의 ID를 이름으로 쓴다.
+    pub(crate) secret: fn(&str) -> Option<ApiKey>,
     pub(crate) api_base: Option<String>,
     pub(crate) installer_url: Option<String>,
     pub(crate) phone_base: Option<String>,
@@ -62,7 +63,7 @@ impl Config {
             timeout: Duration::from_secs(60),
             now: unix_now,
             budgets: Vec::new(),
-            api_key: secret::read,
+            secret: secret::read,
             api_base: None,
             installer_url: None,
             phone_base: env::var(PHONE_BASE_ENV).ok(),
@@ -279,7 +280,7 @@ fn by_provider<T: Clone>(settings: &BTreeMap<String, T>) -> Vec<(Provider, T)> {
 }
 
 fn poll_api(config: &Config, provider: Provider) -> UsageSnapshot {
-    let Some(key) = (config.api_key)(provider) else {
+    let Some(key) = (config.secret)(provider.id()) else {
         return UsageSnapshot::failed(provider, Source::AdminApi, Reason::NotSignedIn);
     };
     let base = config.api_base.as_deref();
@@ -331,7 +332,7 @@ mod tests {
                 timeout: Duration::from_secs(10),
                 now: || NOW,
                 budgets: Vec::new(),
-                api_key: |_| None,
+                secret: |_| None,
                 api_base: None,
                 installer_url: None,
                 phone_base: None,

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::file;
-use crate::phone;
+use crate::phone::{ntfy, telegram};
 use crate::placement::Position;
 use crate::schedule::{DEFAULT_INTERVAL_SECS, MIN_INTERVAL_SECS};
 
@@ -32,8 +32,12 @@ pub struct Settings {
     pub early_reset_alerts: bool,
     /// 초기화를 휴대폰으로도 알린다. 외부 서버를 거치므로 사용자가 켜야만 한다.
     pub phone_alerts: bool,
-    /// 휴대폰 앱에서 구독할 채널. 이름을 아는 사람은 알림을 볼 수 있다. 처음 켤 때 만든다.
+    /// 휴대폰에서 알림을 받을 앱.
+    pub phone_app: PhoneApp,
+    /// ntfy에서 구독할 채널. 이름을 아는 사람은 알림을 볼 수 있다. ntfy로 처음 켤 때 만든다.
     pub phone_topic: Option<String>,
+    /// 연결한 텔레그램 봇의 아이디. 토큰과 대화 번호는 여기에 두지 않는다.
+    pub telegram_bot: Option<String>,
     pub hidden_providers: Vec<String>,
     /// 사용자가 정한 도구의 순서. 여기에 없는 도구는 그 뒤에 기본 순서로 놓는다.
     pub provider_order: Vec<String>,
@@ -81,6 +85,15 @@ pub enum ResetAlerts {
     All,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneApp {
+    /// 사용자가 만든 봇으로 보낸다. 앱이 켜져 있어야 보낼 수 있다.
+    Telegram,
+    /// 초기화 시각에 맞춰 미리 맡긴다. 컴퓨터가 꺼져 있어도 온다.
+    Ntfy,
+}
+
 impl ResetAlerts {
     /// 초기화되기 전에 이만큼(%) 썼으면 알린다.
     pub(crate) fn min_used(self) -> Option<u32> {
@@ -107,7 +120,9 @@ impl Default for Settings {
             reset_alerts: ResetAlerts::High,
             early_reset_alerts: true,
             phone_alerts: false,
+            phone_app: PhoneApp::Telegram,
             phone_topic: None,
+            telegram_bot: None,
             hidden_providers: Vec::new(),
             provider_order: Vec::new(),
             collapsed_trends: Vec::new(),
@@ -133,9 +148,7 @@ impl Settings {
         };
         match serde_json::from_str::<Self>(&text) {
             Ok(mut settings) => {
-                if had_refill_alerts_off(&text) {
-                    settings.reset_alerts = ResetAlerts::Off;
-                }
+                settings.update_from(&text);
                 Ok(settings.sanitized())
             }
             Err(_) => {
@@ -155,25 +168,37 @@ impl Settings {
         for budget in self.api_budgets.values_mut() {
             *budget = budget.filter(|budget| *budget > 0.0);
         }
-        self.phone_topic = self.phone_topic.filter(|topic| phone::is_topic(topic));
-        if self.phone_alerts && self.phone_topic.is_none() {
-            self.phone_topic = phone::new_topic();
+        self.telegram_bot = self.telegram_bot.filter(|name| telegram::is_name(name));
+        self.phone_topic = self.phone_topic.filter(|topic| ntfy::is_topic(topic));
+        if self.phone_alerts && self.phone_app == PhoneApp::Ntfy && self.phone_topic.is_none() {
+            self.phone_topic = ntfy::new_topic();
             self.phone_alerts = self.phone_topic.is_some();
         }
         self
     }
-}
 
-/// 0.3.0까지는 초기화 알림을 `refillAlerts`로 켜고 껐다. 꺼 둔 사용자에게 다시 알리지 않는다.
-fn had_refill_alerts_off(text: &str) -> bool {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Old {
-        refill_alerts: Option<bool>,
-        reset_alerts: Option<ResetAlerts>,
+    /// 앞 버전이 쓴 파일에서 사용자가 고른 것을 이어받는다.
+    fn update_from(&mut self, text: &str) {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Old {
+            refill_alerts: Option<bool>,
+            reset_alerts: Option<ResetAlerts>,
+            phone_topic: Option<String>,
+            phone_app: Option<PhoneApp>,
+        }
+        let Ok(old) = serde_json::from_str::<Old>(text) else {
+            return;
+        };
+        // 0.3.0까지는 초기화 알림을 `refillAlerts`로 켜고 껐다.
+        if old.refill_alerts == Some(false) && old.reset_alerts.is_none() {
+            self.reset_alerts = ResetAlerts::Off;
+        }
+        // 0.4.0에는 ntfy뿐이었다.
+        if old.phone_topic.is_some() && old.phone_app.is_none() {
+            self.phone_app = PhoneApp::Ntfy;
+        }
     }
-    serde_json::from_str::<Old>(text)
-        .is_ok_and(|old| old.refill_alerts == Some(false) && old.reset_alerts.is_none())
 }
 
 #[cfg(test)]
@@ -208,14 +233,19 @@ mod tests {
 
     #[test]
     fn a_phone_channel_is_made_once_and_kept() {
-        assert_eq!(Settings::default().sanitized().phone_topic, None);
-        let on = Settings {
+        let telegram = Settings {
             phone_alerts: true,
             ..Settings::default()
         }
         .sanitized();
+        assert!(telegram.phone_alerts && telegram.phone_topic.is_none());
+        let on = Settings {
+            phone_app: PhoneApp::Ntfy,
+            ..telegram
+        }
+        .sanitized();
         let topic = on.phone_topic.clone().unwrap();
-        assert!(phone::is_topic(&topic), "{topic}");
+        assert!(ntfy::is_topic(&topic), "{topic}");
         let off = Settings {
             phone_alerts: false,
             ..on
@@ -223,11 +253,29 @@ mod tests {
         .sanitized();
         assert_eq!(off.phone_topic, Some(topic));
 
-        let unsafe_topic = Settings {
+        let unsafe_names = Settings {
             phone_topic: Some("a/b?c".into()),
+            telegram_bot: Some("a/b?c".into()),
             ..Settings::default()
         };
-        assert_eq!(unsafe_topic.sanitized().phone_topic, None);
+        assert_eq!(unsafe_names.sanitized(), Settings::default());
+    }
+
+    #[test]
+    fn phone_alerts_set_up_with_ntfy_keep_using_it_after_an_update() {
+        let load = |text: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("settings.json"), text).unwrap();
+            Settings::load(dir.path()).unwrap().phone_app
+        };
+        let old = r#"{"phoneAlerts":true,"phoneTopic":"ai-test"}"#;
+        assert_eq!(load(old), PhoneApp::Ntfy);
+        assert_eq!(
+            load(r#"{"phoneAlerts":false,"phoneTopic":null}"#),
+            PhoneApp::Telegram
+        );
+        let new = r#"{"phoneTopic":"ai-test","phoneApp":"telegram"}"#;
+        assert_eq!(load(new), PhoneApp::Telegram);
     }
 
     #[test]

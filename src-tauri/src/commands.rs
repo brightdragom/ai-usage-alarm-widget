@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use usage_core::{
     ApiKey, ConnectStep, Connection, HistorySeries, Monitor, Provider, Settings,
-    StatuslineConnector, UsageSnapshot, secret,
+    StatuslineConnector, TELEGRAM_SECRET, UsageSnapshot, secret, telegram_link,
 };
 
 use crate::app::{self, App};
@@ -66,6 +66,8 @@ pub fn update_settings(app: AppHandle, settings: Settings) -> Settings {
             autostart: current.autostart,
             // 채널은 처음 켤 때 앱이 만든다. 창에는 만들기 전의 값이 있을 수 있다.
             phone_topic: current.phone_topic.take(),
+            // 봇은 연결하고 해제하는 명령이 관리한다.
+            telegram_bot: current.telegram_bot.take(),
             ..settings
         };
     })
@@ -81,7 +83,7 @@ fn api(id: &str) -> Result<Provider> {
 pub fn set_api_key(app: AppHandle, provider: &str, key: &str) -> Result<Settings> {
     let provider = api(provider)?;
     let key = ApiKey::parse(key).ok_or("키에 쓸 수 없는 글자가 있습니다. 다시 복사해 주세요")?;
-    secret::save(provider, &key)?;
+    secret::save(provider.id(), &key)?;
     let replaced = app
         .state::<App>()
         .settings()
@@ -101,7 +103,7 @@ pub fn set_api_key(app: AppHandle, provider: &str, key: &str) -> Result<Settings
 #[tauri::command(async)]
 pub fn delete_api_key(app: AppHandle, provider: &str) -> Result<Settings> {
     let provider = api(provider)?;
-    secret::delete(provider)?;
+    secret::delete(provider.id())?;
     Ok(app::update_settings(&app, |settings| {
         settings.api_budgets.remove(provider.id());
     }))
@@ -184,6 +186,37 @@ pub fn set_connected(connected: bool) -> Result<Connection> {
 #[tauri::command(async)]
 pub fn test_phone_alert(app: State<'_, App>) -> Result<()> {
     app.monitor().map_or(Ok(()), Monitor::test_phone)
+}
+
+/// 봇의 아이디를 돌려준다. 봇에게 말을 건 사람이 있으면 연결까지 마친다. 화면은 그때까지 되풀이해 부른다.
+#[tauri::command(async)]
+pub fn connect_telegram(app: AppHandle, token: &str) -> Result<String> {
+    let bot = app
+        .state::<App>()
+        .monitor()
+        .ok_or("앱이 아직 시작하는 중입니다")?
+        .find_telegram(token)?;
+    if let Some(secret) = bot.secret {
+        secret::save(TELEGRAM_SECRET, &secret)?;
+        app::update_settings(&app, |settings| {
+            settings.telegram_bot = Some(bot.name.clone());
+        });
+    }
+    Ok(bot.name)
+}
+
+#[tauri::command(async)]
+pub fn disconnect_telegram(app: AppHandle) -> Result<Settings> {
+    secret::delete(TELEGRAM_SECRET)?;
+    Ok(app::update_settings(&app, |settings| {
+        settings.telegram_bot = None;
+    }))
+}
+
+#[tauri::command(async)]
+pub fn open_telegram(name: &str) -> Result<()> {
+    let link = telegram_link(name).ok_or("모르는 봇입니다")?;
+    open::that_detached(link).map_err(|_| "브라우저를 열지 못했습니다".to_owned())
 }
 
 // Windows에서는 동기 명령 안에서 창을 만들면 멈춘다.

@@ -82,11 +82,13 @@ export const LAYOUTS = ["vertical", "horizontal"] as const;
 export const THEMES = ["system", "light", "dark"] as const;
 /** 초기화를 알릴 한도: 없음, 다 쓴 것만, 80% 넘게 쓴 것도, 모두. */
 export const RESET_ALERTS = ["off", "used_up", "high", "all"] as const;
+export const PHONE_APPS = ["telegram", "ntfy"] as const;
 
 export type Size = (typeof SIZES)[number];
 export type Layout = (typeof LAYOUTS)[number];
 export type Theme = (typeof THEMES)[number];
 export type ResetAlerts = (typeof RESET_ALERTS)[number];
+export type PhoneApp = (typeof PHONE_APPS)[number];
 
 export interface Settings {
   size: Size;
@@ -104,8 +106,12 @@ export interface Settings {
   earlyResetAlerts: boolean;
   /** 초기화를 휴대폰으로도 알린다. 외부 서버를 거친다. */
   phoneAlerts: boolean;
-  /** 휴대폰 앱에서 구독할 채널. 셸이 만들고 관리한다. */
+  /** 휴대폰에서 알림을 받을 앱. */
+  phoneApp: PhoneApp;
+  /** ntfy에서 구독할 채널. 셸이 만들고 관리한다. */
   phoneTopic: string | null;
+  /** 연결한 텔레그램 봇의 아이디. 셸이 관리한다. */
+  telegramBot: string | null;
   hiddenProviders: string[];
   /** 사용자가 정한 도구의 순서. 여기에 없는 도구는 그 뒤에 기본 순서로 놓는다. */
   providerOrder: string[];

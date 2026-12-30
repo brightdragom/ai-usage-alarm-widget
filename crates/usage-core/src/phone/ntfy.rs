@@ -1,6 +1,4 @@
-//! 한도가 초기화됐다는 소식을 ntfy.sh를 거쳐 휴대폰으로 보낸다. 사용자가 켰을 때만 쓴다.
-//!
-//! 도구 이름이나 사용률은 보내지 않는다. 채널 이름을 아는 사람은 누구나 읽을 수 있다.
+//! ntfy.sh로 알린다. 채널 이름을 아는 사람은 누구나 읽을 수 있다.
 
 use std::time::Duration;
 
@@ -12,9 +10,6 @@ const LATEST_SECS: i64 = 3 * 24 * 60 * 60 - 10 * 60;
 const EARLIEST_SECS: i64 = 60;
 /// 헷갈리는 글자(i, l, o, 0)를 뺀 32자. 휴대폰에서 직접 입력한다.
 const ALPHABET: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz123456789";
-
-pub(crate) const RESET_TEXT: &str = "AI 사용 한도가 초기화됐습니다";
-pub(crate) const TEST_TEXT: &str = "시험 알림입니다. 한도가 초기화되면 이렇게 알려 드립니다";
 
 /// 이름이 곧 비밀번호이므로 추측할 수 없게 만든다. 예: `ai-7kq2-m9xr-4tnp`
 pub(crate) fn new_topic() -> Option<String> {
@@ -68,6 +63,7 @@ pub(crate) fn send(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{RESET_TEXT, TEST_TEXT};
     use super::*;
     use crate::api::tests::server;
 

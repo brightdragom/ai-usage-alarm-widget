@@ -11,6 +11,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # 알림에 쓰는 현지 시각. Windows에는 시간대 자료가 없어 함께 넣는다.
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+# 텔레그램의 봇 대화를 브라우저로 연다.
+open = "5"
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"

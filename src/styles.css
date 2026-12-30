@@ -531,7 +531,20 @@ button.window[aria-pressed="true"] {
   padding-left: 18px;
 }
 
-.phone output {
+.phone li button {
+  display: block;
+  margin-top: 6px;
+}
+
+.phone form {
+  margin-top: 6px;
+}
+
+.phone form button {
+  margin-top: 0;
+}
+
+.phone li output {
   display: block;
   margin-top: 4px;
   font: 600 16px/1.4 ui-monospace, Consolas, monospace;
@@ -550,7 +563,8 @@ button.window[aria-pressed="true"] {
   white-space: nowrap;
 }
 
-.tool input[type="password"] {
+.tool input[type="password"],
+.phone input[type="password"] {
   flex: 1;
   min-width: 0;
 }

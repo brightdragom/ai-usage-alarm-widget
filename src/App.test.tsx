@@ -274,20 +274,83 @@ test("설정에서 버전을 확인하고 초기화 알림을 바꾼다", async 
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("초기화를 휴대폰으로도 알림").disabled).toBe(true));
 });
 
-test("휴대폰 알림을 켜면 채널 이름이 나오고 시험해 볼 수 있다", async () => {
+const phoneAlerts = () => screen.findByLabelText("초기화를 휴대폰으로도 알림");
+
+test("휴대폰 알림을 ntfy로 받으면 채널 이름이 나오고 시험해 볼 수 있다", async () => {
   // 채널은 앱이 만들어 돌려준다.
-  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => ({ ...next, phoneTopic: "ai-test-test-test" }));
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => ({ ...next, phoneTopic: next.phoneApp === "ntfy" ? "ai-test-test-test" : null }));
   const testPhoneAlert = vi.fn<Source["testPhoneAlert"]>(async () => undefined);
   show([], {}, { updateSettings, testPhoneAlert }, "settings");
-  const phone = await screen.findByLabelText("초기화를 휴대폰으로도 알림");
-  expect(screen.queryByText("시험 알림 보내기")).toBeNull();
+  const phone = await phoneAlerts();
+  expect(screen.queryByLabelText("휴대폰에서 받을 앱")).toBeNull();
   fireEvent.click(phone);
+  fireEvent.change(await screen.findByLabelText("휴대폰에서 받을 앱"), { target: { value: "ntfy" } });
   expect((await screen.findByLabelText("채널 이름")).textContent).toBe("ai-test-test-test");
   fireEvent.click(screen.getByText("시험 알림 보내기"));
   expect(await screen.findByText("보냈습니다. 휴대폰을 확인하세요.")).toBeTruthy();
   testPhoneAlert.mockRejectedValue("알림 서버에 연결하지 못했습니다");
   fireEvent.click(screen.getByText("시험 알림 보내기"));
   expect((await screen.findByRole("alert")).textContent).toContain("알림 서버에 연결하지 못했습니다");
+});
+
+test("텔레그램 봇을 연결하고, 시작을 누를 때까지 기다리고, 해제한다", async () => {
+  const listeners = new Set<(settings: Settings) => void>();
+  const publish = (telegramBot: string | null) => {
+    const next = { ...devSettings, phoneAlerts: true, telegramBot };
+    act(() => listeners.forEach((listener) => listener(next)));
+    return next;
+  };
+  let started = false;
+  const connectTelegram = vi
+    .fn<Source["connectTelegram"]>(async () => {
+      if (started) publish("my_usage_bot");
+      return "my_usage_bot";
+    })
+    .mockRejectedValueOnce("토큰이 맞지 않습니다");
+  const openTelegram = vi.fn<Source["openTelegram"]>(async () => undefined);
+  const disconnectTelegram = vi.fn<Source["disconnectTelegram"]>(async () => publish(null));
+  show([], { phoneAlerts: true }, {
+    connectTelegram,
+    disconnectTelegram,
+    openTelegram,
+    onSettingsChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  }, "settings");
+
+  fireEvent.click(await screen.findByRole("button", { name: "BotFather 열기" }));
+  expect(openTelegram).toHaveBeenLastCalledWith("BotFather");
+  const token = screen.getByLabelText<HTMLInputElement>("텔레그램 봇 토큰");
+  expect(token.type).toBe("password");
+  expect(buttonNamed("텔레그램 연결").disabled).toBe(true);
+  fireEvent.change(token, { target: { value: "test-token" } });
+  fireEvent.click(buttonNamed("텔레그램 연결"));
+  expect((await screen.findByRole("alert")).textContent).toBe("토큰이 맞지 않습니다");
+
+  fireEvent.click(buttonNamed("텔레그램 연결"));
+  expect(await screen.findByText(/@my_usage_bot을 열고 시작을 누르세요/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(buttonNamed("내 봇 열기"));
+  expect(openTelegram).toHaveBeenLastCalledWith("my_usage_bot");
+
+  // 취소하면 더 묻지 않는다.
+  fireEvent.click(buttonNamed("텔레그램 연결 취소"));
+  const calls = connectTelegram.mock.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  expect(connectTelegram).toHaveBeenCalledTimes(calls);
+
+  fireEvent.click(buttonNamed("텔레그램 연결"));
+  await screen.findByText(/시작을 누르세요/);
+  started = true;
+  expect(await screen.findByText("@my_usage_bot에 연결되어 있습니다.", {}, { timeout: 3000 })).toBeTruthy();
+  expect(connectTelegram).toHaveBeenLastCalledWith("test-token");
+  expect(document.body.innerHTML).not.toContain("test-token");
+  fireEvent.click(buttonNamed("시험 알림 보내기"));
+  expect(await screen.findByText("보냈습니다. 휴대폰을 확인하세요.")).toBeTruthy();
+
+  fireEvent.click(buttonNamed("텔레그램 연결 해제"));
+  expect(await screen.findByLabelText<HTMLInputElement>("텔레그램 봇 토큰")).toHaveProperty("value", "");
 });
 
 const buttonNamed = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
