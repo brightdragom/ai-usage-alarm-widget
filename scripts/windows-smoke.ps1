@@ -653,7 +653,7 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
     Press $widgetTitle '지금 새로고침'
     $count = { param($name) @(Elements $settingsTitle | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }).Count }
-    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; 'ChatGPT · Codex' = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; Antigravity = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
+    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; 'ChatGPT · Codex' = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; 'Antigravity(Gemini)' = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
     try { Wait-For 30 '설치 단추 세 개' { (& $count '설치하고 로그인$') -eq 3 } | Out-Null }
     catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     (Capture 'connect-before').Dispose()
@@ -671,7 +671,7 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     $seen = [Win]::Consoles()
     if ($seen) { throw "나타난 창: $($seen -join ', ')" }
     $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 취소" }
-    Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|ChatGPT · Codex|Antigravity) 로그인$') -eq 3 } | Out-Null
+    Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|ChatGPT · Codex|Antigravity\(Gemini\)) 로그인$') -eq 3 } | Out-Null
     Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex, agy -ErrorAction SilentlyContinue) } | Out-Null
     "${seconds}초"
 }

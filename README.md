@@ -1,6 +1,6 @@
 # AI Usage Widget
 
-Claude Code, ChatGPT와 Codex, Antigravity(구 Gemini CLI)의 **사용률, 남은 한도, 리셋 시각**을 바탕화면에서 한눈에 보는 위젯입니다.
+Claude Code, ChatGPT와 Codex, Antigravity(Gemini)의 **사용률, 남은 한도, 리셋 시각**을 바탕화면에서 한눈에 보는 위젯입니다.
 Windows와 macOS에서 동작합니다.
 
 ![작게, 보통, 크게 세 가지 크기의 위젯](docs/images/widget-sizes.png)
@@ -20,7 +20,7 @@ Windows와 macOS에서 동작합니다.
 |---|---|---|
 | Claude Code | 5시간, 7일, 모델별 한도와 추가 사용 금액 | Claude 구독 계정 |
 | ChatGPT · Codex | 기간별 한도와 크레딧 잔액 | ChatGPT 계정 |
-| Antigravity | 모델군별 한도 | Google 계정 |
+| Antigravity(Gemini) | 모델군별 한도 | Google 계정 |
 | OpenAI API, Claude API (선택) | 이번 달 지출과 월 예산 대비 비율 | 조직의 Admin 키 |
 
 Claude는 웹과 데스크톱 앱에서 쓴 것까지, ChatGPT는 Codex와 함께 쓰는 것까지 [한 한도](docs/install.md#무엇이-설치되고-무엇이-보이나)로 보여줍니다. Gemini 앱의 채팅 한도는 공식 조회 방법이 없어 보여주지 않습니다.
@@ -83,7 +83,8 @@ open -a "AI Usage Widget"
 | ChatGPT · Codex | 개인 PC에서 실제 계정의 ChatGPT 사용량 화면과 비교했습니다. 한도의 종류와 리셋 시각이 같고, 사용률은 사용 중에 몇 분 간격으로 읽어 4~5%포인트 차이가 났습니다 |
 | 휴대폰 알림 (ntfy) | 초기화 시각에 맞춰 예약하는 것은 Windows에서 시험용 서버로 확인했습니다. 예약한 시각에 알림이 나오는 것은 실제 ntfy.sh에서 확인했습니다. 실제 휴대폰으로는 아직 받아 보지 못했습니다 |
 | 휴대폰 알림 (텔레그램) | 연결, 초기화 알림, 해제는 Windows에서 시험용 서버로 확인했습니다. 시험 알림이 오는 것은 실제 봇과 휴대폰으로 확인했습니다. 실제 한도가 초기화될 때 오는 알림과 macOS에서의 동작은 아직 확인하지 못했습니다 |
-| Antigravity, API 지출 | 공식 문서와 예시 응답으로 만들었습니다. 로그인한 실제 계정으로는 아직 확인하지 못했습니다 |
+| Antigravity(Gemini) | 실제 계정 하나에서, 다 쓴 7일 한도의 사용률과 리셋 시각을 위젯의 조회 코드가 `agy usage` 명령의 출력과 똑같이 읽는 것을 확인했습니다. 리셋된 뒤의 실제 값과 다른 종류의 한도는 아직 확인하지 못했습니다 |
+| API 지출 | 공식 문서와 예시 응답으로 만들었습니다. 로그인한 실제 계정으로는 아직 확인하지 못했습니다 |
 
 설치 파일에 서명이 없어 처음 열 때 운영체제가 경고합니다. 남은 일은 [로드맵](docs/roadmap.md)에 있습니다.
 

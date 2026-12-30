@@ -92,8 +92,8 @@ select {
 }
 
 .widget.small {
-  --card: 216px;
-  width: 240px;
+  --card: 240px;
+  width: 264px;
   padding-inline: 12px;
 }
 
@@ -104,7 +104,7 @@ select {
 }
 
 .widget.horizontal.small {
-  min-width: 240px;
+  min-width: 264px;
 }
 
 .widget.horizontal .message {

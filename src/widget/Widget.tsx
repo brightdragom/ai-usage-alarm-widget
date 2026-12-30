@@ -6,7 +6,7 @@ import { type Live, loadConnecting, loadSnapshots, useLive } from "../usage/live
 import { ProviderCard } from "./ProviderCard";
 
 /** 도구 하나의 너비와 간격. styles.css의 --card, column-gap과 같다. */
-const CARD = { small: 216, medium: 288, large: 288 };
+const CARD = { small: 240, medium: 288, large: 288 };
 const CARD_GAP = 33;
 /** 위젯의 안쪽 여백과 화면 가장자리에 남겨 두는 여백. */
 const MARGIN = 80;
