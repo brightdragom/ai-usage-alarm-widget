@@ -12,6 +12,7 @@ mod forecast;
 mod freshness;
 mod history;
 mod locate;
+pub mod log;
 mod monitor;
 mod number;
 mod phone;

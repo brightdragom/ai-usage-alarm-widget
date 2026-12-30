@@ -54,6 +54,8 @@ install
 wait_for 40 widget > /dev/null || fail "위젯 창이 뜨지 않음"
 [ "$(widget | cut -d' ' -f1)" -gt 0 ] || fail "항상 위가 아님"
 wait_for 40 grep -q '"threshold":80' "$data/alerts.json" || fail "도구를 찾아 조회하지 못함"
+grep -q '앱 시작: 버전' "$data/log.txt" || fail "문제 기록이 없음"
+if grep -q "$(id -un)" "$data/log.txt"; then fail "문제 기록에 계정 이름이 남음"; fi
 sleep 2
 screencapture -x "$out/widget.png" || echo "화면을 찍지 못함"
 echo "[통과] 터미널로 설치하고 실행 - $("$contents/usage-bridge" --version), 창 $(widget)"

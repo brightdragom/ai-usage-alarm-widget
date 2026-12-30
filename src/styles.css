@@ -621,6 +621,18 @@ button.window[aria-pressed="true"] {
   background: transparent;
 }
 
+.settings textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  resize: vertical;
+}
+
 .settings option {
   background: var(--surface);
 }

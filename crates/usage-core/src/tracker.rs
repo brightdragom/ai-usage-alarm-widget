@@ -3,11 +3,15 @@
 use std::path::PathBuf;
 
 use crate::history::History;
+use crate::log;
 use crate::provider::Provider;
 use crate::schedule::Schedule;
 use crate::settings::Settings;
 use crate::snapshot::{Status, UsageSnapshot};
 use crate::statusline::{self, is_newer};
+
+/// 예측은 하루까지 돌아본다.
+const FORECAST_SPAN_SECS: i64 = 24 * 60 * 60;
 
 struct Entry {
     provider: Provider,
@@ -75,7 +79,7 @@ impl Tracker {
             entry.polled = None;
         }
         if let Err(error) = self.history.forget(provider.id()) {
-            eprintln!("이력을 지우지 못함: {error}");
+            log::write(format_args!("이력을 지우지 못함: {error}"));
         }
     }
 
@@ -135,10 +139,20 @@ impl Tracker {
         changed
     }
 
+    /// 이 속도면 초기화되기 전에 한도를 다 쓰는 시각. 그래프에 보이는 예상과 같은 계산이다.
+    pub fn exhausts_at(&self, provider: &str, window_id: &str, now: i64) -> Option<i64> {
+        let series = self
+            .history
+            .series(provider, now - FORECAST_SPAN_SECS, now)
+            .ok()?;
+        let one = series.into_iter().find(|one| one.window_id == window_id)?;
+        one.forecast?.exhausts_at
+    }
+
     fn save(&mut self, snapshot: &UsageSnapshot) {
         // 이력을 남기지 못해도 현재 값은 보여줄 수 있다.
         if let Err(error) = self.history.record(snapshot) {
-            eprintln!("이력을 저장하지 못함: {error}");
+            log::change("이력을 저장하지 못함", error);
         }
     }
 }
@@ -280,6 +294,26 @@ mod tests {
             History::in_memory().unwrap(),
             &Settings::default(),
         )
+    }
+
+    #[test]
+    fn a_fast_pace_tells_when_the_limit_runs_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tracker = tracker(&dir);
+        for (minutes, used) in [(0, 40.0), (15, 50.0), (30, 60.0)] {
+            let at = T + minutes * 60;
+            tracker.finished(
+                CLAUDE,
+                polled(at, &[("five_hour", used), ("other", 5.0)]),
+                at,
+            );
+        }
+        let now = T + 30 * 60;
+        // 30분에 20%씩 썼으므로 남은 40%는 한 시간이면 다 쓴다.
+        let at = tracker.exhausts_at("claude-code", "five_hour", now);
+        assert_eq!(at, Some(now + 3600));
+        assert_eq!(tracker.exhausts_at("claude-code", "other", now), None);
+        assert_eq!(tracker.exhausts_at("codex", "five_hour", now), None);
     }
 
     #[test]

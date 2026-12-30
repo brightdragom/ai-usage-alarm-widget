@@ -106,6 +106,10 @@ export interface Settings {
   resetAlerts: ResetAlerts;
   /** 많이 남은 7일 한도가 초기화되기 하루 전에 알린다. */
   earlyResetAlerts: boolean;
+  /** 이 속도면 초기화되기 전에 다 쓸 것 같을 때 알린다. */
+  runOutAlerts: boolean;
+  /** 로그인이 풀리거나 조회가 계속 실패하면 알린다. */
+  stoppedAlerts: boolean;
   /** 초기화를 휴대폰으로도 알린다. 외부 서버를 거친다. */
   phoneAlerts: boolean;
   /** 휴대폰에서 알림을 받을 앱. */

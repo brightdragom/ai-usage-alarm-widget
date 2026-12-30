@@ -12,6 +12,7 @@ export const tauriSource: Source = {
   history: (provider, spanSecs) => invoke("get_history", { provider, spanSecs }),
   refresh: () => invoke("refresh"),
   recentAlerts: () => invoke("get_recent_alerts"),
+  log: () => invoke("get_log"),
   settings: () => invoke("get_settings"),
   updateSettings: (settings) => invoke("update_settings", { settings }),
   setApiKey: (provider, key) => invoke("set_api_key", { provider, key }),

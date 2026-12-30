@@ -306,6 +306,10 @@ Check '도구를 자동으로 찾아 값을 표시' {
     '84%, 31%, ChatGPT · Codex 로그인 안내'
 }
 Check '80% 알림 기록' { Wait-For 10 'alerts.json 기록' { (Get-Content "$data\alerts.json" -Raw) -match '"threshold":\s*80' } }
+Check '문제 기록에 알림은 있고 계정 이름은 없음' {
+    $log = Wait-For 10 '기록' { $text = Get-Content "$data\log.txt" -Raw -Encoding utf8; if ($text -match '앱 시작: 버전' -and $text -match '알림 claude-code/') { $text } }
+    if ($log -match [regex]::Escape($env:USERNAME)) { throw '계정 이름이 남음' }
+}
 Check '조회할 때 콘솔 창이 깜빡이지 않음' {
     Press $widgetTitle '지금 새로고침'
     Start-Sleep 4

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::alerts::{Alert, AlertKind, same_period};
 use crate::file;
+use crate::log;
 
 const KEPT: usize = 20;
 
@@ -93,7 +94,7 @@ impl Recent {
             .map_err(io::Error::from)
             .and_then(|text| file::replace(&self.path, &text));
         if let Err(error) = result {
-            eprintln!("최근 알림을 저장하지 못함: {error}");
+            log::write(format_args!("최근 알림을 저장하지 못함: {error}"));
         }
     }
 }
@@ -108,14 +109,14 @@ mod tests {
             at,
             alert: Alert {
                 provider: "codex".into(),
-                window: UsageWindow {
+                window: Some(UsageWindow {
                     id: "codex:300".into(),
                     group: None,
                     window_minutes: Some(300),
                     used_percent: Some(1.0),
                     resets_at: None,
                     disabled: false,
-                },
+                }),
                 kind: AlertKind::Reset {
                     before: 90,
                     at: Some(at),

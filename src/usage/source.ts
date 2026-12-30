@@ -7,6 +7,8 @@ export interface Source {
   refresh: () => Promise<void>;
   /** 최근에 보낸 알림. 새것이 앞에 온다. */
   recentAlerts: () => Promise<SentAlert[]>;
+  /** 이 컴퓨터에만 남는 문제 기록. 오래된 것이 앞에 온다. */
+  log: () => Promise<string>;
   settings: () => Promise<Settings>;
   updateSettings: (settings: Settings) => Promise<Settings>;
   /** 키는 저장만 할 수 있고 다시 읽을 수 없다. */

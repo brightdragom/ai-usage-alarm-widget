@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
-use usage_core::{Reason, Status, UsageSnapshot, UsageWindow};
+use usage_core::{Reason, Status, UsageSnapshot, UsageWindow, log};
 
 use crate::app::{self, App};
 use crate::notify::time;
@@ -33,7 +33,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             }
             SETTINGS => {
                 if let Err(error) = window::open_settings(app) {
-                    eprintln!("설정 창을 열지 못함: {error}");
+                    log::write(format_args!("설정 창을 열지 못함: {error}"));
                 }
             }
             QUIT => app.exit(0),
@@ -61,7 +61,7 @@ pub fn update(app: &AppHandle) {
         Ok(())
     });
     if let Err(error) = result {
-        eprintln!("트레이를 갱신하지 못함: {error}");
+        log::change("트레이를 갱신하지 못함", error);
     }
     update_tooltip(app);
 }
@@ -79,7 +79,7 @@ pub fn update_tooltip(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(TRAY)
         && let Err(error) = tray.set_tooltip(text)
     {
-        eprintln!("트레이의 도움말을 바꾸지 못함: {error}");
+        log::change("트레이의 도움말을 바꾸지 못함", error);
     }
 }
 

@@ -9,6 +9,8 @@
   "alertPercents": [80, 95],
   "resetAlerts": "high",
   "earlyResetAlerts": true,
+  "runOutAlerts": true,
+  "stoppedAlerts": true,
   "phoneAlerts": true,
   "phoneApp": "telegram",
   "phoneTopic": "ai-7kq2-m9xr-4tnp",

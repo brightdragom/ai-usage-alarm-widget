@@ -68,6 +68,8 @@ const settingsKeys: Record<keyof Settings, true> = {
   alertPercents: true,
   resetAlerts: true,
   earlyResetAlerts: true,
+  runOutAlerts: true,
+  stoppedAlerts: true,
   phoneAlerts: true,
   phoneApp: true,
   phoneTopic: true,

@@ -71,6 +71,35 @@ test("작은 크기는 도구마다 기간이 가장 짧은 한도만, 오래된
   expect(await screen.findByText("7일")).toBeTruthy();
 });
 
+/** 작은 크기로 그렸을 때 한도마다 나오는 줄. */
+async function rows(snapshot: UsageSnapshot) {
+  show([snapshot], { size: "small" });
+  await screen.findByText("5시간");
+  const found = screen.getAllByText(/^사용 |^—$/).map((element) => element.closest(".row")?.textContent);
+  cleanup();
+  return found;
+}
+
+test("작은 크기는 거의 찬 다른 한도가 있을 때만 한 줄 더 보여준다", async () => {
+  const both = snapshotOf("claude-code/both-windows");
+  const [short, long] = both.windows;
+  if (!short || !long) throw new Error("한도 두 개가 필요함");
+  const used = (first: number, second: number | null, third = 0): UsageSnapshot => ({
+    ...both,
+    windows: [
+      { ...short, usedPercent: first },
+      { ...long, usedPercent: second },
+      { ...long, id: "seven_day_opus", group: "Opus", usedPercent: third },
+    ],
+  });
+  expect(await rows(used(2, 79.9))).toEqual(["5시간사용 2%"]);
+  expect(await rows(used(2, null))).toEqual(["5시간사용 2%"]);
+  expect(await rows(used(96, 50))).toEqual(["5시간위험사용 96%"]);
+  expect(await rows(used(2, 80))).toEqual(["5시간사용 2%", expect.stringMatching(/^7일.+ 후 리셋주의사용 80%$/)]);
+  // 여럿이면 가장 빠듯한 것 하나만.
+  expect(await rows(used(2, 85, 100))).toEqual(["5시간사용 2%", "Opus 7일위험사용 100%"]);
+});
+
 test("위험 단계는 글자로도 표시한다", async () => {
   show([snapshotOf("claude-code/gateway-spend-limit")]);
   expect(await screen.findByText("위험")).toBeTruthy();
@@ -316,6 +345,43 @@ test("설정에서 버전을 확인하고 초기화 알림을 바꾼다", async 
   fireEvent.change(screen.getByLabelText("초기화 알림"), { target: { value: "off" } });
   expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, resetAlerts: "off" });
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("초기화를 휴대폰으로도 알림").disabled).toBe(true));
+});
+
+test("문제 기록을 펼치면 읽어 오고 복사한다", async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockRejectedValueOnce(new Error("막힘")).mockResolvedValue();
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  const log = vi.fn<Source["log"]>().mockResolvedValueOnce("").mockResolvedValue("첫 줄\n둘째 줄\n");
+  show([], {}, { log }, "settings");
+  const details = (await screen.findByText("문제 기록")).closest("details");
+  if (!details) throw new Error("접는 영역이 없음");
+  expect(log).not.toHaveBeenCalled();
+  const open = (to: boolean) => act(() => void (details.open = to));
+  open(true);
+  expect(await screen.findByText("아직 기록이 없습니다.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "복사" })).toBeNull();
+
+  open(false);
+  await waitFor(() => expect(details.open).toBe(false));
+  await new Promise((done) => setTimeout(done));
+  open(true);
+  const area = await screen.findByLabelText<HTMLTextAreaElement>("문제 기록");
+  fireEvent.click(screen.getByRole("button", { name: "복사" }));
+  expect(await screen.findByText(/직접 복사해 주세요/)).toBeTruthy();
+  expect(area.selectionEnd).toBe("첫 줄\n둘째 줄\n".length);
+  fireEvent.click(screen.getByRole("button", { name: "복사" }));
+  expect(await screen.findByText("복사했습니다.")).toBeTruthy();
+  expect(writeText).toHaveBeenLastCalledWith("첫 줄\n둘째 줄\n");
+  expect(log).toHaveBeenCalledTimes(2);
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+test("바닥날 예상과 조회 중단 알림을 따로 끈다", async () => {
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
+  show([], {}, { updateSettings }, "settings");
+  fireEvent.click(await screen.findByLabelText("이 속도면 초기화 전에 바닥날 것 같을 때 알림"));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, runOutAlerts: false });
+  fireEvent.click(screen.getByLabelText("로그인이 풀리거나 조회가 멈추면 알림"));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, runOutAlerts: false, stoppedAlerts: false });
 });
 
 const phoneAlerts = () => screen.findByLabelText("초기화를 휴대폰으로도 알림");

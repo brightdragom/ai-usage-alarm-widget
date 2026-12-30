@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tauri::tray::TrayIconEvent;
 use tauri::{AppHandle, Emitter, Manager};
-use usage_core::Area;
+use usage_core::{Area, log};
 
 use crate::app::App;
 use crate::{tray, window};
@@ -72,7 +72,7 @@ fn start(app: &AppHandle, rect: tauri::Rect) {
     thread::spawn(move || {
         thread::sleep(HOVER);
         if let Err(error) = watch(&app, rect) {
-            eprintln!("최소화한 위젯을 잠깐 띄우지 못함: {error}");
+            log::write(format_args!("최소화한 위젯을 잠깐 띄우지 못함: {error}"));
             close(&app);
         }
         self::state(&app).watching = false;

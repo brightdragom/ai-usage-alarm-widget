@@ -10,6 +10,7 @@ use crate::alerts::{Alert, AlertKind, Alerts, Rules};
 use crate::collect::{Config, collect, unix_now};
 use crate::connect::{self, ConnectError, ConnectStep};
 use crate::history::{History, HistorySeries};
+use crate::log;
 use crate::phone::{self, Target, ntfy, telegram};
 use crate::process::WAIT_POLL;
 use crate::provider::Provider;
@@ -87,8 +88,11 @@ impl Monitor {
         on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> rusqlite::Result<Self> {
         config.apply(settings);
+        log::change("설정", settings.summary());
         let history = History::open_in(&config.data_dir).or_else(|error| {
-            eprintln!("이력 파일을 열지 못해 이번 실행 동안만 기록함: {error}");
+            log::write(format_args!(
+                "이력 파일을 열지 못해 이번 실행 동안만 기록함: {error}"
+            ));
             History::in_memory()
         })?;
         let shared = Arc::new(Shared {
@@ -131,6 +135,7 @@ impl Monitor {
     }
 
     pub fn apply(&self, settings: &Settings) {
+        log::change("설정", settings.summary());
         let mut state = self.shared.lock();
         let changed = state.config.apply(settings);
         state.tracker.apply(settings, unix_now());
@@ -185,12 +190,14 @@ impl Monitor {
         drop(state);
 
         let set_step = |step| {
+            log::change(&format!("{id} 연결"), format_args!("{step:?}"));
             if let Some(connecting) = self.shared.lock().connecting.get_mut(id) {
                 connecting.step = step;
             }
             (self.shared.on_event)(Event::Changed);
         };
         let result = connect::connect(&config, provider, &cancelled, set_step);
+        log::write(format_args!("{id} 연결 끝: {result:?}"));
 
         // 새 값이 나오기 전에 끝났다고 하면 화면이 잠깐 로그인하기 전으로 돌아간다.
         set_step(ConnectStep::Checking);
@@ -251,8 +258,23 @@ impl State {
         for alert in alerts {
             let phone = match alert.kind {
                 AlertKind::Reset { at, .. } => self.queue_for_phone(at, now),
-                AlertKind::Over(_) | AlertKind::ResetsSoon => None,
+                // 휴대폰으로는 초기화됐다는 소식만 보낸다. 다른 알림은 도구 이름 없이 뜻이 통하지 않는다.
+                AlertKind::Over(_)
+                | AlertKind::ResetsSoon
+                | AlertKind::RunsOut { .. }
+                | AlertKind::Stopped(_) => None,
             };
+            let window = alert.window.as_ref();
+            let used = window.and_then(|window| window.used_percent);
+            log::write(format_args!(
+                "알림 {}/{} {:?}, 사용 {}, 리셋 {}, 휴대폰 {}",
+                alert.provider,
+                window.map_or("-", |window| &window.id),
+                alert.kind,
+                used.map_or_else(|| "모름".to_owned(), |used| format!("{used}%")),
+                log::time(window.and_then(|window| window.resets_at)),
+                phone.map_or_else(|| "해당 없음".to_owned(), |phone| format!("{phone:?}")),
+            ));
             self.recent.push(SentAlert {
                 at: now,
                 alert: alert.clone(),
@@ -315,11 +337,14 @@ impl Shared {
             rules,
             ..
         } = &mut *state;
-        let alerts = if changed {
-            record.check(tracker.shown(), rules, now)
+        let mut alerts = if changed {
+            let exhausts_at = |provider: &str, id: &str| tracker.exhausts_at(provider, id, now);
+            record.check(tracker.shown(), exhausts_at, rules, now)
         } else {
             Vec::new()
         };
+        let interval = tracker.schedule.interval();
+        alerts.extend(record.check_stopped(tracker.shown(), rules, interval, now));
         state.record(&alerts, now);
         // 값이 그대로여도 방금 켰거나 지난번에 보내지 못했으면 보낼 것이 있다.
         self.tell_phone(&mut state, now);
@@ -360,11 +385,14 @@ impl Shared {
         let config = state.config.clone();
         let shared = Arc::clone(self);
         thread::spawn(move || {
-            let log = |error: &String| eprintln!("휴대폰으로 알리지 못함: {error}");
+            let log = |error: &String| {
+                log::write(format_args!("휴대폰으로 알리지 못함: {error}"));
+            };
             let mut failed = false;
             if unsent {
                 let result = target.send(&config, phone::RESET_TEXT).inspect_err(log);
                 if result.is_ok() {
+                    log::write("휴대폰으로 알림");
                     let mut state = shared.lock();
                     state.phone.unsent_since = None;
                     state.recent.finish_sending(PhoneStatus::Sent);
@@ -377,6 +405,10 @@ impl Shared {
                     let text = phone::RESET_TEXT;
                     let result = ntfy::send(base, topic, text, Some(at), phone::TIMEOUT);
                     if result.inspect_err(log).is_ok() {
+                        log::write(format_args!(
+                            "휴대폰 알림을 {}에 예약함",
+                            log::time(Some(at))
+                        ));
                         shared.lock().alerts.scheduled(key, at);
                     } else {
                         failed = true;
@@ -412,14 +444,14 @@ mod tests {
     fn reset_alert(at: i64) -> Alert {
         Alert {
             provider: "codex".into(),
-            window: UsageWindow {
+            window: Some(UsageWindow {
                 id: "codex:300".into(),
                 group: None,
                 window_minutes: Some(300),
                 used_percent: Some(0.0),
                 resets_at: None,
                 disabled: false,
-            },
+            }),
             kind: AlertKind::Reset {
                 before: 90,
                 at: Some(at),
@@ -475,6 +507,77 @@ mod tests {
             assert_eq!(reason(), Some(None));
             assert_eq!(connecting.join().unwrap(), Ok(()));
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn running_out_and_a_lost_login_are_told_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let now = unix_now();
+        let reset = now + 4 * 3600;
+        let at = jiff::Timestamp::from_second(reset).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+            cd "$(dirname "$0")"
+            case "$1" in
+            auth) [ -e signed-out ] && {{ echo '{{"loggedIn":false}}'; exit 1; }} || echo '{{"loggedIn":true,"authMethod":"claude.ai"}}';;
+            *) echo '{{"type":"assistant","usage_report":{{"rate_limits":{{"limits":[{{"kind":"session","group":"session","percent":85,"resets_at":"{at}","scope":null}}]}}}}}}';;
+            esac
+        "#
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        let mut history = History::open_in(&config.data_dir).unwrap();
+        for (minutes, used) in [(40, 60.0), (20, 72.0)] {
+            let window = UsageWindow {
+                id: "five_hour".into(),
+                group: None,
+                window_minutes: Some(300),
+                used_percent: Some(used),
+                resets_at: Some(reset),
+                disabled: false,
+            };
+            let (provider, source) = (Provider::ClaudeCode, crate::snapshot::Source::Cli);
+            let at = now - minutes * 60;
+            let past = UsageSnapshot::measured(provider, source, at, vec![window]);
+            history.record(&past).unwrap();
+        }
+        drop(history);
+
+        let (sender, events) = std::sync::mpsc::channel();
+        let monitor = Monitor::start(config, &Settings::default(), move |event| {
+            if let Event::Alert(alert) = event {
+                let _ = sender.send(alert);
+            }
+        })
+        .unwrap();
+        let wait = Duration::from_secs(10);
+        let alert = events.recv_timeout(wait).unwrap();
+        let AlertKind::RunsOut { at } = alert.kind else {
+            panic!("{alert:?}");
+        };
+        // 40분에 25%를 썼으므로 남은 15%는 24분이면 다 쓴다.
+        assert!((at - now - 24 * 60).abs() < 60, "{}", at - now);
+
+        std::fs::write(dir.path().join("signed-out"), "").unwrap();
+        monitor.refresh();
+        wait_until("로그아웃 상태 표시", || {
+            let shown = monitor.snapshots();
+            shown.iter().any(|s| s.reason == Some(Reason::NotSignedIn))
+        });
+        let id = "claude-code".to_owned();
+        monitor.shared.lock().alerts.failing.insert(id, 3600);
+        let alert = events.recv_timeout(wait).unwrap();
+        assert_eq!(alert.kind, AlertKind::Stopped(Reason::NotSignedIn));
+        let recent = monitor.recent_alerts();
+        assert_eq!((recent.len(), &recent[0].alert), (2, &alert));
+        assert_eq!(recent[0].phone, None);
+        assert!(events.recv_timeout(Duration::from_millis(2500)).is_err());
     }
 
     #[cfg(unix)]

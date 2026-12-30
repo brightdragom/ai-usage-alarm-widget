@@ -11,6 +11,7 @@
 | `get_history` | `provider`, `spanSecs` | `HistorySeries[]`. 지금부터 `spanSecs` 이전까지. 점이 많으면 240개 안팎으로 솎는다 |
 | `refresh` | 없음 | 없음. 조회를 시작하기만 한다. 결과는 `usage-changed`로 알린다 |
 | `get_recent_alerts` | 없음 | `SentAlert[]`. 최근에 보낸 알림을 새것부터 20개까지. 목록이 바뀌면 `usage-changed`로 알린다 |
+| `get_log` | 없음 | 이 컴퓨터에만 남는 문제 기록 전체. 오래된 줄이 앞에 온다. 아직 없으면 빈 문자열 |
 | `get_settings` | 없음 | `Settings` |
 | `update_settings` | `settings` | 실제로 적용된 `Settings`. `position`, `autostart`, `phoneTopic`, `telegramBot`은 무시한다 (앱이 관리한다). `phoneApp`이 `ntfy`일 때 `phoneAlerts`를 처음 켜면 `phoneTopic`을 만들어 돌려준다. `apiBudgets`는 이미 등록한 API의 예산만 바꾼다 |
 | `set_api_key` | `provider`, `key` | 바뀐 `Settings`. 키는 OS 보안 저장소에만 두고 다시 돌려주지 않는다. `provider`는 `openai-api`나 `claude-api` |
@@ -47,5 +48,6 @@
 - `Settings`: `examples/settings.json`. 데이터 폴더의 `settings.json`도 같은 형식이다.
   `apiBudgets`에는 키를 등록한 API만 있고, 값은 월 예산(달러)이다. 예산을 정하지 않았으면 `null`이다.
   `resetAlerts`는 `off`, `used_up`(다 쓴 한도만), `high`(80% 넘게 쓴 한도도), `all` 가운데 하나다. 0.3.0까지 쓰던 `refillAlerts`가 `false`이면 `off`로 읽는다.
+  `runOutAlerts`는 이 속도면 초기화 전에 다 쓸 것 같을 때, `stoppedAlerts`는 전에 읽던 도구를 한동안 읽지 못할 때 알릴지다. 없으면 켠 것으로 읽는다.
   `phoneApp`은 `telegram`이나 `ntfy`다. `phoneTopic`은 있는데 `phoneApp`이 없는 0.4.0의 파일은 `ntfy`로 읽는다.
   `telegramBot`은 연결한 봇의 아이디이고, 연결하지 않았으면 `null`이다.

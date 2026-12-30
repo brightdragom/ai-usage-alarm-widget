@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use usage_core::{
     ApiKey, ConnectStep, Connection, HistorySeries, Monitor, Provider, Settings,
-    StatuslineConnector, TELEGRAM_SECRET, UsageSnapshot, secret, telegram_link,
+    StatuslineConnector, TELEGRAM_SECRET, UsageSnapshot, log, secret, telegram_link,
 };
 
 use crate::app::{self, App};
@@ -47,6 +47,11 @@ pub fn refresh(app: State<'_, App>) {
 pub fn get_recent_alerts(app: State<'_, App>) -> Vec<ShownAlert> {
     let alerts = app.monitor().map(|m| m.recent_alerts()).unwrap_or_default();
     alerts.into_iter().map(ShownAlert::from).collect()
+}
+
+#[tauri::command(async)]
+pub fn get_log() -> Result<String> {
+    log::read().map_err(text)
 }
 
 #[tauri::command]
