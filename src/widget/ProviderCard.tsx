@@ -4,7 +4,7 @@ import { Connect, hasAction } from "../usage/Connect";
 import type { ConnectStep, Size, UsageSnapshot, UsageWindow } from "../usage/contract";
 import { ageText, creditsText, nextStep, providerName, reasonText, TOOL_ACCOUNT } from "../usage/format";
 import { useLive } from "../usage/live";
-import { activeWindows, shortest, tightest } from "../usage/severity";
+import { activeWindows, severity, shortest, tightest } from "../usage/severity";
 import type { Source } from "../usage/source";
 import { TrendChart } from "./TrendChart";
 import { trendSpan } from "./trend";
@@ -28,6 +28,9 @@ export function ProviderCard({ snapshot, size, connecting, onConnect, collapsed,
   const spending = creditsText(snapshot);
   // 하나만 보이는 작은 크기에서는 도구끼리 견줄 수 있게 같은 기간의 한도를 보여준다.
   const main = size === "small" ? shortest(windows) : tightest(windows);
+  // 숨긴 한도가 거의 찼는데 알리지 않으면 아직 넉넉하다고 믿게 된다.
+  const hidden = size === "small" ? tightest(windows.filter((window) => window !== main)) : undefined;
+  const warning = hidden && severity(hidden.usedPercent) !== "normal" ? hidden : undefined;
   const account = TOOL_ACCOUNT[provider];
   const connect = account !== undefined && (connecting !== undefined || hasAction(reason));
 
@@ -72,6 +75,12 @@ export function ProviderCard({ snapshot, size, connecting, onConnect, collapsed,
       {size === "small" && main && (
         <div className="window">
           <UsageRow usageWindow={main} countdown={false} />
+        </div>
+      )}
+      {warning && (
+        <div className="window">
+          {/* 모델 이름이 붙은 한도는 남은 시간까지 넣으면 이름이 잘린다. */}
+          <UsageRow usageWindow={warning} countdown={warning.group === null} />
         </div>
       )}
       {size !== "small" && collapsed && windows.map((window) => <DetailedWindow key={window.id} window={window} />)}

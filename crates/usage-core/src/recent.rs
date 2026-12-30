@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::alerts::{Alert, AlertKind, same_period};
 use crate::file;
+use crate::log;
 
 const KEPT: usize = 20;
 
@@ -37,6 +38,16 @@ pub(crate) struct Recent {
     items: Vec<SentAlert>,
 }
 
+impl SentAlert {
+    /// 초기화된 시각. 모르면 알아챈 시각.
+    pub(crate) fn reset_at(&self) -> i64 {
+        match self.alert.kind {
+            AlertKind::Reset { at: Some(at), .. } => at.min(self.at),
+            _ => self.at,
+        }
+    }
+}
+
 impl Recent {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("recent-alerts.json");
@@ -46,7 +57,7 @@ impl Recent {
             .unwrap_or_default();
         let mut recent = Self { path, items };
         // 보내지 못한 소식은 앱을 끄면 잊는다.
-        recent.finish_sending(PhoneStatus::Failed);
+        recent.finish_sending(&recent.unsent(), PhoneStatus::Failed);
         recent
     }
 
@@ -58,7 +69,18 @@ impl Recent {
     /// 다 넣은 뒤에 `save`를 불러야 파일에 남는다.
     pub fn push(&mut self, item: SentAlert) {
         self.items.push(item);
-        self.items.drain(..self.items.len().saturating_sub(KEPT));
+        while self.items.len() > KEPT {
+            // 휴대폰으로 아직 보내지 못한 소식은 밀어내지 않는다.
+            let done = |item: &SentAlert| item.phone != Some(PhoneStatus::Sending);
+            self.items
+                .remove(self.items.iter().position(done).unwrap_or(0));
+        }
+    }
+
+    /// 휴대폰으로 아직 보내지 못한 소식.
+    pub fn unsent(&self) -> Vec<SentAlert> {
+        let sending = |item: &&SentAlert| item.phone == Some(PhoneStatus::Sending);
+        self.items.iter().filter(sending).cloned().collect()
     }
 
     /// 같은 때 초기화된 한도의 소식을 휴대폰으로 이미 보냈거나 보내는 중이면 그 상태.
@@ -75,10 +97,25 @@ impl Recent {
         })
     }
 
-    pub fn finish_sending(&mut self, status: PhoneStatus) {
+    /// `sent`를 보내는 동안 늦게 확인한, 같은 때 초기화된 다른 한도의 소식까지 고른다.
+    pub fn told_by(&self, sent: &[SentAlert]) -> Vec<SentAlert> {
+        let at = |one: &SentAlert| match one.alert.kind {
+            AlertKind::Reset { at, .. } => at,
+            _ => None,
+        };
+        let mut told = self.unsent();
+        told.retain(|one| {
+            sent.contains(one)
+                || at(one).is_some() && sent.iter().any(|sent| same_period(at(sent), at(one)))
+        });
+        told
+    }
+
+    /// 보내는 동안 새로 들어온 소식은 그대로 두게 끝난 것만 준다.
+    pub fn finish_sending(&mut self, finished: &[SentAlert], status: PhoneStatus) {
         let mut changed = false;
         for item in &mut self.items {
-            if item.phone == Some(PhoneStatus::Sending) {
+            if item.phone == Some(PhoneStatus::Sending) && finished.contains(item) {
                 item.phone = Some(status);
                 changed = true;
             }
@@ -93,7 +130,7 @@ impl Recent {
             .map_err(io::Error::from)
             .and_then(|text| file::replace(&self.path, &text));
         if let Err(error) = result {
-            eprintln!("최근 알림을 저장하지 못함: {error}");
+            log::write(format_args!("최근 알림을 저장하지 못함: {error}"));
         }
     }
 }
@@ -103,19 +140,31 @@ mod tests {
     use super::*;
     use crate::snapshot::UsageWindow;
 
+    #[test]
+    fn an_unsent_reset_is_kept_however_many_alerts_follow() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recent = Recent::load(dir.path());
+        recent.push(reset(1, Some(PhoneStatus::Sending)));
+        for at in 2..40 {
+            recent.push(reset(at, None));
+        }
+        assert_eq!(recent.list().len(), KEPT);
+        assert_eq!(recent.unsent().len(), 1);
+    }
+
     fn reset(at: i64, phone: Option<PhoneStatus>) -> SentAlert {
         SentAlert {
             at,
             alert: Alert {
                 provider: "codex".into(),
-                window: UsageWindow {
+                window: Some(UsageWindow {
                     id: "codex:300".into(),
                     group: None,
                     window_minutes: Some(300),
                     used_percent: Some(1.0),
                     resets_at: None,
                     disabled: false,
-                },
+                }),
                 kind: AlertKind::Reset {
                     before: 90,
                     at: Some(at),

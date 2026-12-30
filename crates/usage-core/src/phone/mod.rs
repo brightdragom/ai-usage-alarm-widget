@@ -1,14 +1,18 @@
-//! 한도가 초기화됐다는 소식을 휴대폰으로 보낸다. 사용자가 켰을 때만 쓴다.
+//! 한도가 초기화됐다는 소식을 휴대폰으로 보내고, 텔레그램으로 물으면 사용량을 답한다. 사용자가 켰을 때만 쓴다.
 //!
-//! 보내는 것은 아래의 문장뿐이다. 도구 이름이나 사용률은 보내지 않는다.
+//! ntfy의 알림은 채널 이름을 아는 누구나 볼 수 있어 도구 이름도 사용률도 넣지 않는다.
+//! 텔레그램에는 초기화된 도구의 이름을 넣는다. 사용률은 연결한 대화에서 물었을 때만 보낸다.
 
+pub(crate) mod answer;
 pub(crate) mod ntfy;
 pub mod telegram;
 
 use std::time::Duration;
 
 use crate::collect::Config;
-use crate::settings::{PhoneApp, Settings};
+use crate::recent::SentAlert;
+use crate::settings::{PhoneApp, ResetAlerts, Settings};
+use crate::words::{label, provider_name};
 
 pub(crate) const RESET_TEXT: &str = "AI 사용 한도가 초기화됐습니다";
 pub(crate) const TEST_TEXT: &str = "시험 알림입니다. 한도가 초기화되면 이렇게 알려 드립니다";
@@ -23,9 +27,9 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    /// 꺼 두었거나 아직 연결하지 않았으면 `None`.
+    /// 꺼 두었거나 아직 연결하지 않았으면 `None`. 초기화 알림을 모두 끄면 설정 화면에서도 휴대폰 알림을 고를 수 없다.
     pub fn new(settings: &Settings) -> Option<Self> {
-        if !settings.phone_alerts {
+        if !settings.phone_alerts || settings.reset_alerts == ResetAlerts::Off {
             return None;
         }
         match settings.phone_app {
@@ -40,6 +44,25 @@ impl Target {
     /// 앞으로 올 시각에 맞춰 미리 맡길 수 있는지.
     pub fn can_schedule(&self) -> bool {
         matches!(self, Self::Ntfy { .. })
+    }
+
+    /// 초기화된 한도를 알리는 글.
+    pub fn reset_text(&self, resets: &[SentAlert]) -> String {
+        if matches!(self, Self::Ntfy { .. }) {
+            return RESET_TEXT.to_owned();
+        }
+        let limits: Vec<_> = resets
+            .iter()
+            .map(|SentAlert { alert, .. }| {
+                let name = provider_name(&alert.provider);
+                let label = alert.window.as_ref().map(label).unwrap_or_default();
+                format!("{name} {label} 한도")
+            })
+            .collect();
+        match limits.as_slice() {
+            [limit] => format!("{limit}가 초기화됐습니다"),
+            _ => format!("{RESET_TEXT}\n- {}", limits.join("\n- ")),
+        }
     }
 
     pub fn send(&self, config: &Config, text: &str) -> Result<(), String> {

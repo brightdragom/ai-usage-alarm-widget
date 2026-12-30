@@ -4,10 +4,10 @@ use jiff::tz::TimeZone;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
-use usage_core::{Reason, Status, UsageSnapshot, UsageWindow};
+use usage_core::words::{label, percent, provider_name, time};
+use usage_core::{Reason, Status, UsageSnapshot, UsageWindow, log};
 
 use crate::app::{self, App};
-use crate::notify::time;
 use crate::{peek, window};
 
 const TRAY: &str = "main";
@@ -33,7 +33,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             }
             SETTINGS => {
                 if let Err(error) = window::open_settings(app) {
-                    eprintln!("설정 창을 열지 못함: {error}");
+                    log::write(format_args!("설정 창을 열지 못함: {error}"));
                 }
             }
             QUIT => app.exit(0),
@@ -61,7 +61,7 @@ pub fn update(app: &AppHandle) {
         Ok(())
     });
     if let Err(error) = result {
-        eprintln!("트레이를 갱신하지 못함: {error}");
+        log::change("트레이를 갱신하지 못함", error);
     }
     update_tooltip(app);
 }
@@ -79,7 +79,7 @@ pub fn update_tooltip(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(TRAY)
         && let Err(error) = tray.set_tooltip(text)
     {
-        eprintln!("트레이의 도움말을 바꾸지 못함: {error}");
+        log::change("트레이의 도움말을 바꾸지 못함", error);
     }
 }
 
@@ -107,29 +107,6 @@ fn menu(app: &AppHandle, snapshots: &[UsageSnapshot]) -> tauri::Result<Menu<Wry>
         .build()
 }
 
-pub fn provider_name(id: &str) -> &str {
-    match id {
-        "claude-code" => "Claude Code",
-        "codex" => "ChatGPT · Codex",
-        "openai-api" => "OpenAI API",
-        "claude-api" => "Claude API",
-        other => other,
-    }
-}
-
-pub fn label(window: &UsageWindow) -> String {
-    let period = match window.window_minutes {
-        Some(minutes) if minutes >= 24 * 60 => format!("{}일", minutes / (24 * 60)),
-        Some(minutes) => format!("{}시간", minutes / 60),
-        None if window.id == "monthly_budget" => "월 예산".to_owned(),
-        None => "지출 한도".to_owned(),
-    };
-    match &window.group {
-        Some(group) => format!("{group} {period}"),
-        None => period,
-    }
-}
-
 /// 메뉴에 보여줄 도구별 한 줄. 설치하지 않은 도구는 뺀다.
 fn line(snapshot: &UsageSnapshot, zone: &TimeZone) -> Option<String> {
     if snapshot.reason == Some(Reason::NotInstalled) {
@@ -140,7 +117,7 @@ fn line(snapshot: &UsageSnapshot, zone: &TimeZone) -> Option<String> {
         .iter()
         .filter(|window| !window.disabled)
         .map(|window| match window.used_percent {
-            Some(used) => format!("{} {used:.0}%", label(window)),
+            Some(used) => format!("{} {}", label(window), percent(used)),
             None => format!("{} —", label(window)),
         })
         .collect();
@@ -184,17 +161,17 @@ impl Tightest<'_> {
     /// 자리가 좁아 측정 시각은 도움말과 메뉴에서 보여준다.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn title(&self) -> String {
-        let used = self.used;
+        let used = percent(self.used);
         if self.snapshot.status == Status::Ok {
-            format!("{used:.0}%")
+            used
         } else {
-            format!("{used:.0}% (이전 값)")
+            format!("{used} (이전 값)")
         }
     }
 
     fn tooltip(&self, zone: TimeZone) -> String {
         let name = provider_name(&self.snapshot.provider);
-        let text = format!("{name} {} 사용 {:.0}%", label(self.window), self.used);
+        let text = format!("{name} {} 사용 {}", label(self.window), percent(self.used));
         match measured_at(self.snapshot, &zone) {
             Some(at) => format!("{text} · {at}"),
             None => text,

@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use usage_core::{
-    AlertKind, Config, Event, Monitor, Provider, Settings, Status, parse_statusline,
+    AlertKind, Config, Event, Monitor, Provider, Settings, Status, log, parse_statusline,
     record_statusline, unix_now,
 };
 
@@ -38,6 +38,7 @@ fn polls_pushes_alerts_and_stops() {
 
     let mut config = Config::from_env().unwrap();
     config.data_dir = dir.path().join("data");
+    log::open(&config.data_dir);
     let settings = Settings {
         hidden_providers: vec!["codex".into()],
         programs: BTreeMap::from([("claude-code".to_owned(), claude.clone())]),
@@ -83,6 +84,18 @@ fn polls_pushes_alerts_and_stops() {
     let history = monitor.history("claude-code", 3600).unwrap();
     let values: Vec<_> = history[0].points.iter().map(|p| p.used_percent).collect();
     assert_eq!(values, [50.0, 60.0, 85.0]);
+
+    let text = log::read().unwrap();
+    for expected in [
+        "설정: 조회 300초",
+        "claude-code 프로그램 1: 읽음",
+        "알림 claude-code/five_hour Over(80), 사용 85%, 리셋 ",
+    ] {
+        assert_eq!(text.matches(expected).count(), 1, "{expected}\n{text}");
+    }
+    let folder = dir.path().file_name().unwrap().to_str().unwrap();
+    assert!(!text.contains(folder), "경로가 남음: {text}");
+    println!("{text}");
 
     // Monitor를 버리면 이벤트 통로가 닫힌다. 스레드가 남아 있으면 시간 초과가 난다.
     drop(monitor);

@@ -30,6 +30,10 @@ pub struct Settings {
     pub reset_alerts: ResetAlerts,
     /// 많이 남은 7일 한도가 초기화되기 하루 전에 알린다.
     pub early_reset_alerts: bool,
+    /// 이 속도면 초기화되기 전에 다 쓸 것 같을 때 알린다.
+    pub run_out_alerts: bool,
+    /// 로그인이 풀리거나 조회가 계속 실패하면 알린다.
+    pub stopped_alerts: bool,
     /// 초기화를 휴대폰으로도 알린다. 외부 서버를 거치므로 사용자가 켜야만 한다.
     pub phone_alerts: bool,
     /// 휴대폰에서 알림을 받을 앱.
@@ -119,6 +123,8 @@ impl Default for Settings {
             alert_percents: vec![80, 95],
             reset_alerts: ResetAlerts::High,
             early_reset_alerts: true,
+            run_out_alerts: true,
+            stopped_alerts: true,
             phone_alerts: false,
             phone_app: PhoneApp::Telegram,
             phone_topic: None,
@@ -156,6 +162,28 @@ impl Settings {
                 Ok(Self::default())
             }
         }
+    }
+
+    /// 문제를 찾을 때 볼 선택. 채널과 봇의 이름, 파일 경로, 금액은 넣지 않는다.
+    pub(crate) fn summary(&self) -> String {
+        let phone = match (self.phone_alerts, self.phone_app) {
+            (false, _) => "끔",
+            (true, PhoneApp::Ntfy) => "ntfy",
+            (true, PhoneApp::Telegram) if self.telegram_bot.is_some() => "텔레그램",
+            (true, PhoneApp::Telegram) => "텔레그램(연결 전)",
+        };
+        format!(
+            "조회 {}초, 사용률 {:?}, 초기화 {:?}, 하루 전 {}, 바닥날 예상 {}, 조회 중단 {}, 휴대폰 {phone}, 숨김 {:?}, API {:?}, 직접 고른 프로그램 {:?}",
+            self.poll_interval_secs,
+            self.alert_percents,
+            self.reset_alerts,
+            self.early_reset_alerts,
+            self.run_out_alerts,
+            self.stopped_alerts,
+            self.hidden_providers,
+            self.api_budgets.keys().collect::<Vec<_>>(),
+            self.programs.keys().collect::<Vec<_>>(),
+        )
     }
 
     pub fn save(&self, data_dir: &Path) -> io::Result<()> {
@@ -216,6 +244,23 @@ mod tests {
         assert_eq!(settings.size, WidgetSize::Small);
         assert_eq!(settings.poll_interval_secs, 60);
         assert!(settings.always_on_top);
+    }
+
+    #[test]
+    fn the_summary_has_no_names_paths_or_amounts() {
+        let settings = Settings {
+            phone_alerts: true,
+            phone_topic: Some("ai-topic".into()),
+            telegram_bot: Some("my_usage_bot".into()),
+            programs: BTreeMap::from([("codex".into(), "/work/secret/codex".into())]),
+            api_budgets: BTreeMap::from([("openai-api".into(), Some(123.0))]),
+            ..Settings::default()
+        };
+        let summary = settings.summary();
+        assert!(summary.contains("휴대폰 텔레그램, "), "{summary}");
+        for private in ["ai-topic", "my_usage_bot", "secret", "123"] {
+            assert!(!summary.contains(private), "{summary}");
+        }
     }
 
     #[test]

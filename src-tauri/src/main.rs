@@ -28,6 +28,7 @@ fn main() -> tauri::Result<()> {
             commands::get_history,
             commands::refresh,
             commands::get_recent_alerts,
+            commands::get_log,
             commands::get_settings,
             commands::update_settings,
             commands::set_api_key,
@@ -57,6 +58,7 @@ fn main() -> tauri::Result<()> {
                 if let Some(monitor) = state.monitor() {
                     monitor.stop_connecting();
                 }
+                usage_core::log::write("앱 종료");
             }
         });
     Ok(())

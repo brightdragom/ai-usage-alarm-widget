@@ -1,16 +1,15 @@
-//! 임계값을 넘었거나, 한도가 초기화됐거나, 곧 초기화된다는 알림.
+//! 알림의 문구를 만들고 화면에 띄운다. 무엇을 언제 알릴지는 `usage-core`가 정한다.
 
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
-use usage_core::{Alert, AlertKind, PhoneStatus, SentAlert};
-
-use crate::tray::{label, provider_name};
+use usage_core::words::{clock, full, label, local, percent, provider_name, what_to_do};
+use usage_core::{Alert, AlertKind, PhoneStatus, SentAlert, log};
 
 /// 앱을 설치하고 처음 보내는 알림 두 개가 겹치면 Windows가 하나를 버릴 때가 있다(2026-12-30 확인).
 /// 플러그인은 다 보냈는지 알려 주지 않으므로 넉넉히 띄운다.
@@ -32,7 +31,7 @@ impl From<SentAlert> for ShownAlert {
         let (title, body) = text(&alert, TimeZone::system());
         let reset_at = match alert.kind {
             AlertKind::Reset { at, .. } => at,
-            AlertKind::Over(_) | AlertKind::ResetsSoon => None,
+            _ => None,
         };
         Self {
             at,
@@ -60,62 +59,79 @@ fn show(app: &AppHandle, alert: &Alert) {
     let (title, body) = text(alert, TimeZone::system());
     let result = app.notification().builder().title(title).body(body).show();
     if let Err(error) = result {
-        eprintln!("알림을 보내지 못함: {error}");
+        log::write(format_args!("알림을 보내지 못함: {error}"));
     }
 }
 
 fn text(alert: &Alert, zone: TimeZone) -> (String, String) {
-    let used = alert.window.used_percent.unwrap_or_default();
-    let (name, label) = (provider_name(&alert.provider), label(&alert.window));
+    let name = provider_name(&alert.provider);
+    let window = alert.window.as_ref();
+    let used = window.and_then(|w| w.used_percent).unwrap_or_default();
+    let label = window.map(label).unwrap_or_default();
+    let resets_at = window.and_then(|window| local(window.resets_at?, zone.clone()));
+    let reset = resets_at
+        .as_ref()
+        .map(|at| format!("{}에 초기화", full(at)));
     match alert.kind {
-        AlertKind::Over(_) => (
-            format!("{name} 사용률 {used:.0}%"),
-            format!("기준: {label}"),
+        AlertKind::Over(_) => {
+            let basis = format!("기준: {label}");
+            (
+                format!("{name} 사용률 {}", percent(used)),
+                reset.map_or(basis.clone(), |reset| format!("{basis} · {reset}")),
+            )
+        }
+        AlertKind::RunsOut { at } => {
+            let used = format!("사용 {}", percent(used));
+            let body = local(at, zone).zip(resets_at).map(|(at, reset)| {
+                let same_day = at.date() == reset.date();
+                let reset = if same_day {
+                    clock(&reset)
+                } else {
+                    full(&reset)
+                };
+                format!("이 속도면 {}쯤 소진 · {reset}에 초기화 · {used}", full(&at))
+            });
+            (
+                format!("{name} {label} 한도가 모자랄 것 같습니다"),
+                body.unwrap_or(used),
+            )
+        }
+        AlertKind::Stopped(reason) => (
+            format!("{name} 사용량을 읽지 못하고 있습니다"),
+            what_to_do(&alert.provider, reason).to_owned(),
         ),
         AlertKind::Reset { before, .. } => (
             format!("{name} 한도가 초기화됐습니다"),
-            format!("{label} 한도 · 사용 {before}% → {used:.0}%"),
+            format!("{label} 한도 · 사용 {before}% → {}", percent(used)),
         ),
         AlertKind::ResetsSoon => {
-            let left = format!("{:.0}% 남음", 100.0 - used);
-            let at = alert.window.resets_at.and_then(|at| time(at, zone));
+            let left = format!("{} 남음", percent(100.0 - used));
             (
                 format!("{name} {label} 한도가 하루 안에 초기화됩니다"),
-                at.map_or(left.clone(), |at| format!("{at}에 초기화 · {left}")),
+                reset.map_or(left.clone(), |reset| format!("{reset} · {left}")),
             )
         }
     }
 }
 
-/// 나중에 읽어도 헷갈리지 않게 "내일" 대신 날짜를 쓴다.
-pub fn time(at: i64, zone: TimeZone) -> Option<String> {
-    let at = Timestamp::from_second(at).ok()?.to_zoned_datetime(zone);
-    let half = if at.hour() < 12 { "오전" } else { "오후" };
-    let hour = (at.hour() + 11) % 12 + 1;
-    let mut text = format!("{}월 {}일 {half} {hour}시", at.month(), at.day());
-    if at.minute() != 0 {
-        text += &format!(" {}분", at.minute());
-    }
-    Some(text)
-}
-
 #[cfg(test)]
 mod tests {
-    use usage_core::UsageWindow;
+    use usage_core::words::time;
+    use usage_core::{Reason, UsageWindow};
 
     use super::*;
 
     fn sample(minutes: u32, used: f64, resets_at: Option<i64>, kind: AlertKind) -> Alert {
         Alert {
             provider: "codex".into(),
-            window: UsageWindow {
+            window: Some(UsageWindow {
                 id: "primary".into(),
                 group: None,
                 window_minutes: Some(minutes),
                 used_percent: Some(used),
                 resets_at,
                 disabled: false,
-            },
+            }),
             kind,
         }
     }
@@ -151,6 +167,8 @@ mod tests {
         let (title, body) = alert(300, 84.2, None, AlertKind::Over(80));
         assert_eq!(title, "ChatGPT · Codex 사용률 84%");
         assert_eq!(body, "기준: 5시간");
+        let (_, body) = alert(300, 84.2, Some(1_738_420_000), AlertKind::Over(80));
+        assert_eq!(body, "기준: 5시간 · 2월 1일 오후 11시 26분에 초기화");
 
         let reset = AlertKind::Reset {
             before: 84,
@@ -159,6 +177,44 @@ mod tests {
         let (title, body) = alert(300, 2.0, None, reset);
         assert_eq!(title, "ChatGPT · Codex 한도가 초기화됐습니다");
         assert_eq!(body, "5시간 한도 · 사용 84% → 2%");
+    }
+
+    #[test]
+    fn says_when_the_limit_runs_out_and_resets() {
+        // 2025-02-01 23:26:40 KST
+        let reset = 1_738_420_000;
+        let runs_out = |before: i64| AlertKind::RunsOut { at: reset - before };
+        let (title, body) = alert(300, 62.0, Some(reset), runs_out(3600));
+        assert_eq!(title, "ChatGPT · Codex 5시간 한도가 모자랄 것 같습니다");
+        assert_eq!(
+            body,
+            "이 속도면 2월 1일 오후 10시 26분쯤 소진 · 오후 11시 26분에 초기화 · 사용 62%"
+        );
+        let (_, body) = alert(10_080, 62.0, Some(reset), runs_out(86_400));
+        assert_eq!(
+            body,
+            "이 속도면 1월 31일 오후 11시 26분쯤 소진 · 2월 1일 오후 11시 26분에 초기화 · 사용 62%"
+        );
+    }
+
+    #[test]
+    fn says_what_to_do_when_a_tool_stopped() {
+        let stopped = |provider: &str, reason| {
+            let alert = Alert {
+                provider: provider.into(),
+                window: None,
+                kind: AlertKind::Stopped(reason),
+            };
+            text(&alert, TimeZone::UTC)
+        };
+        let (title, body) = stopped("claude-code", Reason::NotSignedIn);
+        assert_eq!(title, "Claude Code 사용량을 읽지 못하고 있습니다");
+        assert_eq!(body, "로그인이 풀렸습니다. 위젯에서 '로그인'을 눌러 주세요");
+        let (_, body) = stopped("claude-api", Reason::NotSignedIn);
+        assert!(body.contains("키를 다시 등록"), "{body}");
+        // 다시 켠 뒤로 한 번도 읽지 못했으면 위젯에 값이 없다.
+        let (_, body) = stopped("claude-code", Reason::PollFailed);
+        assert!(body.contains("값이 보이면"), "{body}");
     }
 
     #[test]

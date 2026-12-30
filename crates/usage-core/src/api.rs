@@ -110,12 +110,26 @@ pub(crate) mod tests {
     const NOW: i64 = 1_738_420_000;
 
     /// 정해진 응답을 차례로 돌려주고 받은 요청의 머리글과 본문을 모은다.
+    /// 요청을 받은 차례대로 답하고, 받은 요청을 돌려준다.
     pub(crate) fn server(responses: Vec<(&'static str, String)>) -> (String, Receiver<String>) {
+        let mut responses = responses.into_iter();
+        let (sender, requests) = mpsc::channel();
+        let base = serve(move |request| {
+            let response = responses.next()?;
+            let _ = sender.send(request);
+            Some(response)
+        });
+        (base, requests)
+    }
+
+    /// `respond`가 `None`을 돌려줄 때까지 요청마다 부른다.
+    pub(crate) fn serve(
+        mut respond: impl FnMut(String) -> Option<(&'static str, String)> + Send + 'static,
+    ) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let (sender, requests) = mpsc::channel();
         thread::spawn(move || {
-            for (status, body) in responses {
+            loop {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let head: Vec<String> = (&mut reader)
@@ -134,14 +148,15 @@ pub(crate) mod tests {
                     .take(length.unwrap_or(0))
                     .read_to_string(&mut sent)
                     .unwrap();
-                sender
-                    .send(format!("{}\n\n{sent}", head.join("\n")))
-                    .unwrap();
+                let request = format!("{}\n\n{sent}", head.join("\n"));
+                let Some((status, body)) = respond(request) else {
+                    return;
+                };
                 let length = body.len();
                 write!(stream, "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}").unwrap();
             }
         });
-        (base, requests)
+        base
     }
 
     fn run(provider: Provider, base: &str) -> UsageSnapshot {

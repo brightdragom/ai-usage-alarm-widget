@@ -1,6 +1,8 @@
-//! 사용률이 임계값을 넘었을 때 한 리셋 주기에 한 번만 알리고, 한도가 초기화될 때와 그 전에도 알린다.
+//! 무엇을 언제 알릴지 정한다. 같은 일은 한 번만 알린다.
+//!
+//! 사용률이 임계값을 넘었을 때, 초기화되기 전에 바닥날 것 같을 때, 초기화될 때와 그 전, 그리고 조회가 멈췄을 때 알린다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,8 +10,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::file;
+use crate::log;
 use crate::phone::ntfy;
 use crate::provider::Provider;
+use crate::schedule::{WAKE_GAP_SECS, interval_for};
 use crate::settings::{ResetAlerts, Settings};
 use crate::snapshot::{Reason, Status, UsageSnapshot, UsageWindow};
 
@@ -21,11 +25,24 @@ const OLD_NEWS_SECS: i64 = DAY_SECS;
 const EARLY_WINDOW_MINUTES: u32 = 7 * 24 * 60;
 /// 이만큼(%) 넘게 썼으면 남은 양이 적어 미리 알리지 않는다.
 const EARLY_MAX_USED: f64 = 70.0;
+/// 이만큼(%) 쓰기 전의 예상은 조금만 더 써도 크게 바뀐다.
+const RUN_OUT_MIN_USED: f64 = 50.0;
+/// 초기화되기 직전에 바닥나는 것은 알려도 할 일이 없다. 한도 기간을 이만큼으로 나눈 시간보다 일찍 바닥날 때만 알린다.
+const RUN_OUT_MARGIN: i64 = 20;
+/// 5시간 한도의 20분의 1. 기간을 모르는 한도에도 쓴다.
+const RUN_OUT_MIN_MARGIN_SECS: i64 = 15 * 60;
+/// 로그인이 풀린 것처럼 사용자가 할 일이 있는 상태는 이만큼 이어지면 알린다. 계정을 바꾸는 중일 수 있어 바로 알리지 않는다.
+const STOPPED_SECS: i64 = 30 * 60;
+/// 일시적인 실패는 스스로 풀릴 때가 많다. 인터넷이 잠깐 끊긴 것으로 알리지 않는다.
+const STOPPED_ERROR_SECS: i64 = 3 * 60 * 60;
+/// 이보다 오래 값을 보지 못한 도구는 이제 쓰지 않는 것으로 본다.
+const UNUSED_SECS: i64 = 30 * DAY_SECS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Alert {
     pub provider: String,
-    pub window: UsageWindow,
+    /// 도구 전체에 관한 알림이면 없다.
+    pub window: Option<UsageWindow>,
     pub kind: AlertKind,
 }
 
@@ -38,6 +55,10 @@ pub enum AlertKind {
     Reset { before: u32, at: Option<i64> },
     /// 많이 남은 한도가 하루 안에 초기화된다.
     ResetsSoon,
+    /// 이 속도면 초기화되기 전에 다 쓴다. 다 쓸 것 같은 시각.
+    RunsOut { at: i64 },
+    /// 전에는 읽던 도구의 값을 한동안 읽지 못했다.
+    Stopped(Reason),
 }
 
 /// 무엇을 알릴지.
@@ -46,6 +67,8 @@ pub(crate) struct Rules {
     thresholds: Vec<u32>,
     reset: ResetAlerts,
     early: bool,
+    run_out: bool,
+    stopped: bool,
 }
 
 impl Rules {
@@ -54,6 +77,8 @@ impl Rules {
             thresholds: settings.alert_percents.clone(),
             reset: settings.reset_alerts,
             early: settings.early_reset_alerts,
+            run_out: settings.run_out_alerts,
+            stopped: settings.stopped_alerts,
         }
     }
 }
@@ -83,6 +108,12 @@ struct Record {
     /// 하루 전에 알린 한도와 그 리셋 시각.
     #[serde(default)]
     early: BTreeMap<String, i64>,
+    /// 바닥날 것 같다고 알린 한도와 그 리셋 시각.
+    #[serde(default)]
+    run_out: BTreeMap<String, i64>,
+    /// 조회가 멈췄다고 알린 도구. 다시 읽으면 지운다.
+    #[serde(default)]
+    stopped: BTreeSet<String>,
     /// 휴대폰 알림을 마지막으로 맡긴 한도와 그 시각.
     #[serde(default)]
     phone: BTreeMap<String, i64>,
@@ -94,9 +125,20 @@ struct Record {
     sent: BTreeMap<String, Sent>,
 }
 
+/// 도구를 읽지 못하고 지난 시간(초). 컴퓨터가 잠든 시간은 넣지 않는다.
+#[derive(Default)]
+pub(crate) struct Failing {
+    pub total: i64,
+    /// 그 가운데 로그인처럼 사용자가 할 일이 있는 상태로 마지막까지 이어진 시간.
+    pub to_do: i64,
+}
+
 pub(crate) struct Alerts {
     path: PathBuf,
     record: Record,
+    /// 지금 읽지 못하는 도구.
+    pub(crate) failing: BTreeMap<String, Failing>,
+    checked_at: i64,
 }
 
 impl Alerts {
@@ -113,52 +155,143 @@ impl Alerts {
                 .entry(key)
                 .or_insert(Period { used, resets_at });
         }
-        Self { path, record }
+        Self {
+            path,
+            record,
+            failing: BTreeMap::new(),
+            checked_at: 0,
+        }
     }
 
-    /// 새로 알릴 것을 골라 알린 것으로 기록한다.
-    pub fn check(&mut self, snapshots: &[UsageSnapshot], rules: &Rules, now: i64) -> Vec<Alert> {
+    /// 새로 알릴 것을 골라 알린 것으로 기록한다. `exhausts_at`은 도구와 한도의 ID를 받아 다 쓸 것 같은 시각을 돌려준다.
+    pub fn check(
+        &mut self,
+        snapshots: &[UsageSnapshot],
+        exhausts_at: impl Fn(&str, &str) -> Option<i64>,
+        rules: &Rules,
+        now: i64,
+    ) -> Vec<Alert> {
         let before = self.record.clone();
         // 로그아웃한 뒤에는 다른 계정으로 로그인할 수 있다. 그 계정의 낮은 사용률은 초기화된 것이 아니다.
         for snapshot in snapshots {
             if snapshot.reason == Some(Reason::NotSignedIn) {
                 let prefix = format!("{}/", snapshot.provider);
+                let periods = &mut self.record.periods;
+                let count = periods.len();
+                periods.retain(|key, _| !key.starts_with(&prefix));
+                if periods.len() < count {
+                    log::write(format_args!(
+                        "{} 로그아웃해 지난 사용률을 잊음",
+                        snapshot.provider
+                    ));
+                }
+            }
+        }
+        // 다시 켜면 조회하기 전에 파일에 남은 옛 값이 먼저 보인다. 이것으로 판단하면 이미 알린 것을 또 알린다.
+        // 시계를 되돌렸다면 기록한 시각이 미래일 수 있다.
+        let is_new = |snapshot: &UsageSnapshot| {
+            let seen = before.seen.get(&snapshot.provider);
+            !seen.is_some_and(|seen| *seen <= now && snapshot.observed_at < Some(*seen))
+        };
+        for snapshot in snapshots.iter().filter(|s| s.status == Status::Ok) {
+            if is_new(snapshot) {
+                let observed_at = snapshot.observed_at.unwrap_or(now);
                 self.record
-                    .periods
-                    .retain(|key, _| !key.starts_with(&prefix));
+                    .seen
+                    .insert(snapshot.provider.clone(), observed_at);
             }
         }
         let mut alerts = Vec::new();
-        for (snapshot, window) in measured(snapshots).filter(|(snapshot, _)| {
-            // 다시 켜면 조회하기 전에 파일에 남은 옛 값이 먼저 보인다. 이것으로 판단하면 이미 알린 것을 또 알린다.
-            // 시계를 되돌렸다면 기록한 시각이 미래일 수 있다.
-            let seen = before.seen.get(&snapshot.provider);
-            !seen.is_some_and(|seen| *seen <= now && snapshot.observed_at < Some(*seen))
-        }) {
-            let observed_at = snapshot.observed_at.unwrap_or(now);
-            self.record
-                .seen
-                .insert(snapshot.provider.clone(), observed_at);
+        for (snapshot, window) in measured(snapshots).filter(|(snapshot, _)| is_new(snapshot)) {
             let over = self.crossed(&snapshot.provider, window, &rules.thresholds);
             let reset = self
                 .reset(snapshot, window, now)
                 .filter(|period| is_worth_telling(period.used, rules.reset));
             let soon = rules.early && self.resets_soon(snapshot, window, now);
+            let run_out = rules
+                .run_out
+                .then(|| self.runs_out(snapshot, window, &exhausts_at, now))
+                .flatten();
+            // 바닥날 것 같다는 알림에는 사용률과 초기화 시각도 있다. 함께 나올 알림을 따로 띄우지 않는다.
+            let alone = run_out.is_none();
             let kinds = [
-                over.map(AlertKind::Over),
+                run_out.map(|at| AlertKind::RunsOut { at }),
+                over.filter(|_| alone).map(AlertKind::Over),
                 reset.map(|Period { used, resets_at }| AlertKind::Reset {
                     before: used,
                     at: resets_at,
                 }),
-                soon.then_some(AlertKind::ResetsSoon),
+                (soon && alone).then_some(AlertKind::ResetsSoon),
             ];
             alerts.extend(kinds.into_iter().flatten().map(|kind| Alert {
                 provider: snapshot.provider.clone(),
-                window: window.clone(),
+                window: Some(window.clone()),
                 kind,
             }));
         }
         self.save_if_changed(&before);
+        alerts
+    }
+
+    /// 전에는 읽던 도구를 한동안 읽지 못했으면 한 번 알린다. 상태가 그대로여도 시간이 흘러야 알 수 있으므로 매초 부른다.
+    /// `interval`은 사용자가 고른 조회 간격이다.
+    pub fn check_stopped(
+        &mut self,
+        snapshots: &[UsageSnapshot],
+        rules: &Rules,
+        interval: i64,
+        now: i64,
+    ) -> Vec<Alert> {
+        // 깨어난 직후에는 인터넷이 아직 연결되지 않아 실패하곤 한다. 잠든 시간까지 세면 그때 바로 알리게 된다.
+        let passed = now - self.checked_at;
+        let passed = if (0..=WAKE_GAP_SECS).contains(&passed) {
+            passed
+        } else {
+            0
+        };
+        self.checked_at = now;
+        self.failing
+            .retain(|id, _| snapshots.iter().any(|snapshot| snapshot.provider == *id));
+
+        let mut alerts = Vec::new();
+        for snapshot in snapshots {
+            let id = &snapshot.provider;
+            if snapshot.status == Status::Ok || snapshot.reason == Some(Reason::NoDataYet) {
+                self.failing.remove(id);
+                if self.record.stopped.contains(id) {
+                    let before = self.record.clone();
+                    self.record.stopped.remove(id);
+                    self.save_if_changed(&before);
+                }
+                continue;
+            }
+            let Some(reason) = snapshot.reason else {
+                continue;
+            };
+            // 오래된 값은 보통 다음 조회까지만 보인다. 계속 오래됐으면 statusline의 옛 값이 조회 실패를 가리고 있는 것이다.
+            let failing = self.failing.entry(id.clone()).or_default();
+            failing.total += passed;
+            failing.to_do = match snapshot.status {
+                Status::Unavailable => failing.to_do + passed,
+                _ => 0,
+            };
+            let [total, to_do] =
+                [STOPPED_ERROR_SECS, STOPPED_SECS].map(|wait| wait.max(two_queries(id, interval)));
+            let long_enough = failing.total >= total || failing.to_do >= to_do;
+            let seen = self.record.seen.get(id);
+            let in_use = seen.is_some_and(|seen| now - seen <= UNUSED_SECS);
+            if !rules.stopped || !long_enough || !in_use || self.record.stopped.contains(id) {
+                continue;
+            }
+            let before = self.record.clone();
+            self.record.stopped.insert(id.clone());
+            self.save_if_changed(&before);
+            alerts.push(Alert {
+                provider: id.clone(),
+                window: None,
+                kind: AlertKind::Stopped(reason),
+            });
+        }
         alerts
     }
 
@@ -216,6 +349,18 @@ impl Alerts {
         let raised = same && last.resets_at.is_some() && window.resets_at.is_some();
         // 리셋 시각만 바뀌고 사용률은 조금 줄 때도 있으므로, 예정된 시각이 지났어도 크게 줄었을 때만 초기화로 본다.
         let dropped = (!raised || last.used >= 100) && used < f64::from(last.used) / 2.0;
+        if used < f64::from(last.used) / 2.0 || (!same && current.used < last.used) {
+            // 잘못 알렸거나 알리지 않은 까닭을 나중에 찾을 때 가장 필요한 값이다.
+            let verdict = if dropped {
+                "초기화"
+            } else {
+                "초기화 아님"
+            };
+            let (from, to) = (log::time(last.resets_at), log::time(window.resets_at));
+            let (before, after) = (last.used, current.used);
+            let text = format!("사용 {before}% → {after}%, 리셋 {from} → {to}, {verdict}");
+            log::change(&key, text);
+        }
         if same && !dropped {
             let period = Period {
                 used: last.used.max(current.used),
@@ -258,6 +403,36 @@ impl Alerts {
         }
         self.record.early.insert(key, resets_at);
         true
+    }
+
+    /// 초기화되기 한참 전에 다 쓸 것 같으면 그 시각. 한 기간에 한 번만 돌려준다.
+    fn runs_out(
+        &mut self,
+        snapshot: &UsageSnapshot,
+        window: &UsageWindow,
+        exhausts_at: impl Fn(&str, &str) -> Option<i64>,
+        now: i64,
+    ) -> Option<i64> {
+        let resets_at = window.resets_at?;
+        let key = key(snapshot, window);
+        let told = self.record.run_out.get(&key).copied();
+        if !is_tool(snapshot)
+            || !(RUN_OUT_MIN_USED..100.0).contains(&window.used_percent?)
+            || (told.is_some() && same_period(told, Some(resets_at)))
+            // 다른 한도에 막혀 있으면 이 속도로 계속 쓸 수 없다.
+            || blockers(snapshot, window).any(|_| true)
+        {
+            return None;
+        }
+        let margin = window
+            .window_minutes
+            .map_or(0, |minutes| i64::from(minutes) * 60 / RUN_OUT_MARGIN);
+        let latest = resets_at - margin.max(RUN_OUT_MIN_MARGIN_SECS);
+        let at = exhausts_at(&snapshot.provider, &window.id)
+            // 측정한 지 조금 지난 값으로 예상하면 이미 지난 시각이 나오기도 한다.
+            .filter(|at| *at > now && *at <= latest)?;
+        self.record.run_out.insert(key, resets_at);
+        Some(at)
     }
 
     /// 휴대폰 알림을 새로 맡겨야 하는 한도와 시각. 맡기고 나면 `scheduled`를 불러야 반복하지 않는다.
@@ -316,7 +491,8 @@ impl Alerts {
             .map_err(io::Error::from)
             .and_then(|text| file::replace(&self.path, &text));
         if let Err(error) = result {
-            eprintln!("알림 기록을 저장하지 못함: {error}");
+            // 조회할 때마다 저장하므로 같은 실패가 되풀이된다.
+            log::change("알림 기록을 저장하지 못함", error);
         }
     }
 }
@@ -333,6 +509,13 @@ fn measured(snapshots: &[UsageSnapshot]) -> impl Iterator<Item = (&UsageSnapshot
                 .map(move |window| (snapshot, window))
         })
         .filter(|(_, window)| !window.disabled)
+}
+
+/// 두 번은 조회했을 시간. 도구가 스스로 업데이트하는 동안에는 잠깐 사라지므로 한 번 실패한 것으로는 알리지 않는다.
+fn two_queries(provider: &str, interval: i64) -> i64 {
+    let interval =
+        Provider::from_id(provider).map_or(interval, |provider| interval_for(provider, interval));
+    2 * interval + WAKE_GAP_SECS
 }
 
 /// 월 예산은 사용자가 정한 금액이라 다 써도 막히지 않고, 초기화돼도 새로 생기는 것이 없다.
@@ -400,7 +583,14 @@ mod tests {
             thresholds: Vec::new(),
             reset,
             early: false,
+            run_out: false,
+            stopped: false,
         }
+    }
+
+    /// 예측할 만한 이력이 없다.
+    fn no_forecast(_: &str, _: &str) -> Option<i64> {
+        None
     }
 
     fn sent(alerts: &mut Alerts, used: f64, resets_at: Option<i64>) -> Vec<u32> {
@@ -408,7 +598,7 @@ mod tests {
             thresholds: vec![80, 95],
             ..rules(ResetAlerts::Off)
         };
-        let found = alerts.check(&[snapshot(used, resets_at)], &rules, T);
+        let found = alerts.check(&[snapshot(used, resets_at)], no_forecast, &rules, T);
         let over = |alert: Alert| match alert.kind {
             AlertKind::Over(threshold) => threshold,
             other => panic!("꺼 둔 알림이 나옴: {other:?}"),
@@ -423,9 +613,9 @@ mod tests {
         from: ResetAlerts,
     ) -> Vec<(String, u32)> {
         let now = snapshot.observed_at.unwrap();
-        let found = alerts.check(&[snapshot], &rules(from), now);
+        let found = alerts.check(&[snapshot], no_forecast, &rules(from), now);
         let reset = |alert: Alert| match alert.kind {
-            AlertKind::Reset { before, .. } => (alert.window.id, before),
+            AlertKind::Reset { before, .. } => (alert.window.unwrap().id, before),
             other => panic!("꺼 둔 알림이 나옴: {other:?}"),
         };
         found.into_iter().map(reset).collect()
@@ -506,7 +696,11 @@ mod tests {
             reason: Some(Reason::PollFailed),
             ..snapshot(99.0, None)
         };
-        assert!(alerts.check(&[old, failed], &rules, T).is_empty());
+        assert!(
+            alerts
+                .check(&[old, failed], no_forecast, &rules, T)
+                .is_empty()
+        );
         assert!(alerts.record.periods.is_empty());
     }
 
@@ -606,7 +800,10 @@ mod tests {
         assert_eq!(reset_with(&mut alerts, first, high), []);
         let signed_out =
             UsageSnapshot::failed(Provider::ClaudeCode, Source::Cli, Reason::NotSignedIn);
-        assert_eq!(alerts.check(&[signed_out], &rules(high), T), []);
+        assert_eq!(
+            alerts.check(&[signed_out], no_forecast, &rules(high), T),
+            []
+        );
         let other = snapshot(3.0, Some(T + 90_000));
         assert_eq!(reset_with(&mut alerts, other, high), []);
     }
@@ -624,18 +821,18 @@ mod tests {
         };
         let latest = [at(T + 600, 84.0, T + 9000)];
         let mut alerts = Alerts::load(dir.path());
-        assert_eq!(alerts.check(&latest, &all, T + 600).len(), 1);
+        assert_eq!(alerts.check(&latest, no_forecast, &all, T + 600).len(), 1);
 
         // 같은 기간의 옛 값과, 기간이 다른 옛 값.
         for old in [at(T, 30.0, T + 9000), at(T, 2.0, T + 27_000)] {
             let mut alerts = Alerts::load(dir.path());
-            assert_eq!(alerts.check(&[old], &all, T + 900), []);
-            assert_eq!(alerts.check(&latest, &all, T + 901), []);
+            assert_eq!(alerts.check(&[old], no_forecast, &all, T + 900), []);
+            assert_eq!(alerts.check(&latest, no_forecast, &all, T + 901), []);
         }
         // 시계를 되돌린 뒤에도 다시 알린다.
         let mut alerts = Alerts::load(dir.path());
         let earlier = [at(T - 9000, 96.0, T)];
-        assert_eq!(alerts.check(&earlier, &all, T - 9000).len(), 1);
+        assert_eq!(alerts.check(&earlier, no_forecast, &all, T - 9000).len(), 1);
     }
 
     #[test]
@@ -666,9 +863,12 @@ mod tests {
                 early: true,
                 ..rules(ResetAlerts::Off)
             };
-            let found = alerts.check(&[snapshot], &rules, now);
+            let found = alerts.check(&[snapshot], no_forecast, &rules, now);
             assert!(found.iter().all(|a| a.kind == AlertKind::ResetsSoon));
-            let ids: Vec<_> = found.into_iter().map(|alert| alert.window.id).collect();
+            let ids: Vec<_> = found
+                .into_iter()
+                .map(|alert| alert.window.unwrap().id)
+                .collect();
             ids
         };
         let none = [""; 0];
@@ -786,5 +986,218 @@ mod tests {
         let mut alerts = Alerts::load(dir.path());
         let next = snapshot(2.0, Some(T + 5 * 3600));
         assert_eq!(refilled(&mut alerts, next), ["five_hour"]);
+    }
+
+    /// `at`에 다 쓸 것 같을 때 나온 알림.
+    fn run_out(alerts: &mut Alerts, snapshot: &UsageSnapshot, at: i64) -> Vec<AlertKind> {
+        let rules = Rules {
+            thresholds: vec![80],
+            early: true,
+            run_out: true,
+            ..rules(ResetAlerts::Off)
+        };
+        let found = alerts.check(std::slice::from_ref(snapshot), |_, _| Some(at), &rules, T);
+        found.into_iter().map(|alert| alert.kind).collect()
+    }
+
+    #[test]
+    fn running_out_before_the_reset_is_told_once_per_period() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let reset = T + 2 * 3600;
+        let at = T + 3600;
+        let runs_out = [AlertKind::RunsOut { at }];
+        assert_eq!(run_out(&mut alerts, &snapshot(49.0, Some(reset)), at), []);
+        // 초기화되기 15분 전부터는 알려도 소용이 없다.
+        let late = reset - 14 * 60;
+        assert_eq!(run_out(&mut alerts, &snapshot(60.0, Some(reset)), late), []);
+        assert_eq!(run_out(&mut alerts, &snapshot(60.0, None), at), []);
+        assert_eq!(
+            run_out(&mut alerts, &snapshot(60.0, Some(reset)), at),
+            runs_out
+        );
+
+        let mut alerts = Alerts::load(dir.path());
+        assert_eq!(
+            run_out(&mut alerts, &snapshot(70.0, Some(reset + 5)), at),
+            []
+        );
+        let over = [AlertKind::Over(80)];
+        assert_eq!(run_out(&mut alerts, &snapshot(80.0, Some(reset)), at), over);
+        // 새 기간에 한 번에 임계값까지 넘었으면 알림 하나로 충분하다.
+        let next = snapshot(85.0, Some(reset + 5 * 3600));
+        assert_eq!(run_out(&mut alerts, &next, at), runs_out);
+        assert_eq!(run_out(&mut alerts, &next, at), []);
+    }
+
+    #[test]
+    fn a_time_already_past_is_not_a_forecast() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let late = snapshot(99.0, Some(T + 7200));
+        assert_eq!(run_out(&mut alerts, &late, T), [AlertKind::Over(80)]);
+        let at = T + 60;
+        assert_eq!(run_out(&mut alerts, &late, at), [AlertKind::RunsOut { at }]);
+    }
+
+    #[test]
+    fn a_long_limit_needs_to_run_out_much_earlier() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let reset = T + 20 * 3600;
+        let mut week = snapshot(60.0, Some(reset));
+        week.windows[0].window_minutes = Some(7 * 24 * 60);
+        // 곧 초기화된다는 알림만 나온다.
+        let soon = [AlertKind::ResetsSoon];
+        assert_eq!(run_out(&mut alerts, &week, reset - 8 * 3600), soon);
+        // "많이 남았는데 곧 초기화된다"와 "바닥날 것 같다"를 함께 보내면 헷갈린다.
+        let at = reset - 9 * 3600;
+        let mut alerts = Alerts::load(tempfile::tempdir().unwrap().path());
+        assert_eq!(run_out(&mut alerts, &week, at), [AlertKind::RunsOut { at }]);
+    }
+
+    #[test]
+    fn running_out_is_not_told_while_blocked_or_for_a_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let at = T + 600;
+        let blocked = three(T, [60.0, 100.0, 0.0], T + 7200);
+        assert_eq!(run_out(&mut alerts, &blocked, at), [AlertKind::Over(80)]);
+        let budget = UsageSnapshot {
+            provider: Provider::OpenAiApi.id().into(),
+            ..snapshot(60.0, Some(T + 7200))
+        };
+        assert_eq!(run_out(&mut alerts, &budget, at), []);
+    }
+
+    fn failing(reason: Reason) -> UsageSnapshot {
+        UsageSnapshot::failed(Provider::ClaudeCode, Source::Cli, reason)
+    }
+
+    /// 1초마다 확인하면서 `secs`초를 보내는 동안 나온 알림과 그때까지 걸린 시간.
+    fn watch(
+        alerts: &mut Alerts,
+        snapshot: &UsageSnapshot,
+        from: i64,
+        secs: i64,
+    ) -> Vec<(i64, AlertKind)> {
+        let rules = Rules {
+            stopped: true,
+            ..rules(ResetAlerts::Off)
+        };
+        let shown = std::slice::from_ref(snapshot);
+        (0..=secs)
+            .flat_map(|passed| {
+                let interval = DEFAULT_INTERVAL_SECS;
+                let found = alerts.check_stopped(shown, &rules, interval, from + passed);
+                found.into_iter().map(move |alert| (passed, alert.kind))
+            })
+            .collect()
+    }
+
+    /// 한 번 값을 읽은 뒤의 상태.
+    fn used_before(dir: &Path) -> Alerts {
+        let mut alerts = Alerts::load(dir);
+        assert_eq!(
+            alerts.check(
+                &[snapshot(10.0, None)],
+                no_forecast,
+                &rules(ResetAlerts::Off),
+                T
+            ),
+            []
+        );
+        alerts
+    }
+
+    #[test]
+    fn a_tool_that_stopped_reading_is_told_once_until_it_works_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let signed_out = failing(Reason::NotSignedIn);
+        let stopped = AlertKind::Stopped(Reason::NotSignedIn);
+        let told = watch(&mut alerts, &signed_out, T, 2 * 3600);
+        assert_eq!(told, [(STOPPED_SECS, stopped)]);
+        // 다시 켜도, 이유가 바뀌어도 되풀이하지 않는다.
+        let mut alerts = Alerts::load(dir.path());
+        let from = T + 2 * 3600;
+        let failed = failing(Reason::PollFailed);
+        assert_eq!(watch(&mut alerts, &failed, from, 4 * 3600), []);
+
+        let from = from + 4 * 3600;
+        assert_eq!(watch(&mut alerts, &snapshot(10.0, None), from, 1), []);
+        let told = watch(&mut alerts, &failed, from + 2, 4 * 3600);
+        let stopped = AlertKind::Stopped(Reason::PollFailed);
+        assert_eq!(told, [(STOPPED_ERROR_SECS - 1, stopped)]);
+    }
+
+    #[test]
+    fn a_login_lost_during_a_long_failure_is_not_told_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let failed = failing(Reason::PollFailed);
+        assert_eq!(watch(&mut alerts, &failed, T, 3600), []);
+        let signed_out = failing(Reason::NotSignedIn);
+        let from = T + 3600;
+        let told = watch(&mut alerts, &signed_out, from, 3600);
+        let stopped = AlertKind::Stopped(Reason::NotSignedIn);
+        assert_eq!(told, [(STOPPED_SECS, stopped)]);
+
+        // 두 상태를 오가더라도 오래 읽지 못했으면 알린다.
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let told = (0..24).flat_map(|turn| {
+            let state = if turn % 2 == 0 { &failed } else { &signed_out };
+            watch(&mut alerts, state, T + turn * 600, 599)
+        });
+        assert_eq!(told.count(), 1);
+    }
+
+    #[test]
+    fn time_asleep_is_not_counted_as_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let failed = failing(Reason::PollFailed);
+        assert_eq!(watch(&mut alerts, &failed, T, 3600), []);
+        let awake = T + 12 * 3600;
+        let told = watch(&mut alerts, &failed, awake, 3 * 3600);
+        let stopped = AlertKind::Stopped(Reason::PollFailed);
+        assert_eq!(told, [(STOPPED_ERROR_SECS - 3600, stopped)]);
+    }
+
+    #[test]
+    fn a_tool_never_used_or_waiting_for_a_value_has_not_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = failing(Reason::NotInstalled);
+        let mut never = Alerts::load(dir.path());
+        assert_eq!(watch(&mut never, &missing, T, 4 * 3600), []);
+
+        let mut alerts = used_before(dir.path());
+        let day = 4 * 3600;
+        assert_eq!(watch(&mut alerts, &failing(Reason::NoDataYet), T, day), []);
+        let stale = snapshot(10.0, None).at(T + 3600, DEFAULT_INTERVAL_SECS);
+        assert_eq!(stale.status, Status::Stale);
+        assert_eq!(watch(&mut alerts, &stale, T, 3600), []);
+        // 오래전에 지운 도구를 이제 와서 알리지 않는다.
+        let later = T + UNUSED_SECS + 1;
+        assert_eq!(watch(&mut alerts, &missing, later, day), []);
+        assert_eq!(watch(&mut alerts, &missing, T, day).len(), 1);
+    }
+
+    #[test]
+    fn an_old_pushed_value_does_not_hide_that_queries_keep_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let stale = snapshot(10.0, None).at(T + 3600, DEFAULT_INTERVAL_SECS);
+        let told = watch(&mut alerts, &stale, T + 3600, 4 * 3600);
+        let stopped = AlertKind::Stopped(Reason::SourceIdle);
+        assert_eq!(told, [(STOPPED_ERROR_SECS, stopped)]);
+    }
+
+    #[test]
+    fn one_failed_query_is_not_enough_when_queries_are_far_apart() {
+        assert!(two_queries("claude-code", DEFAULT_INTERVAL_SECS) < STOPPED_SECS);
+        assert_eq!(two_queries("claude-code", 1800), 3660);
+        assert_eq!(two_queries("claude-api", 60), 7260);
     }
 }

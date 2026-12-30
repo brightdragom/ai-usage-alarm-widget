@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use tauri::{AppHandle, Emitter, Manager};
-use usage_core::{Config, Event, Monitor, Settings};
+use usage_core::{Config, Event, Monitor, Settings, log};
 
 use crate::peek::Peek;
 use crate::{autostart, commands, notify, tray, window};
@@ -31,7 +31,7 @@ impl App {
 
     pub fn save_settings(&self) {
         if let Err(error) = self.settings().save(&self.data_dir) {
-            eprintln!("설정을 저장하지 못함: {error}");
+            log::write(format_args!("설정을 저장하지 못함: {error}"));
         }
     }
 }
@@ -41,14 +41,23 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
     let config = Config::from_env()?;
+    log::open(&config.data_dir);
+    log::catch_panics();
+    log::write(format_args!(
+        "앱 시작: 버전 {}, {} {}, 시간대 {}",
+        app.package_info().version,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        log::offset(),
+    ));
     let mut settings = Settings::load(&config.data_dir).unwrap_or_else(|error| {
-        eprintln!("설정을 읽지 못해 기본값으로 시작함: {error}");
+        log::write(format_args!("설정을 읽지 못해 기본값으로 시작함: {error}"));
         Settings::default()
     });
     let was_enabled = settings.autostart;
     match autostart::restore(app.handle(), was_enabled) {
         Ok(enabled) => settings.autostart = enabled,
-        Err(error) => eprintln!("자동 시작을 확인하지 못함: {error}"),
+        Err(error) => log::write(format_args!("자동 시작을 확인하지 못함: {error}")),
     }
     app.manage(App {
         data_dir: config.data_dir.clone(),
@@ -68,7 +77,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(connector) = commands::connector()
         && let Err(error) = connector.update_copy()
     {
-        eprintln!("statusline에 연결한 사본을 갱신하지 못함: {error}");
+        log::write(format_args!(
+            "statusline에 연결한 사본을 갱신하지 못함: {error}"
+        ));
     }
 
     let events = handle.clone();

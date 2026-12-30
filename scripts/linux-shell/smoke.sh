@@ -45,23 +45,26 @@ cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
 JSON
 
 # ntfy와 텔레그램 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
-# 봇에게 말을 건 것처럼 하려면 started 파일을 만든다.
+# 봇에게 말을 건 것처럼 하려면 started 파일에 연결 번호를 적고, 사용량을 물은 것처럼 하려면 asked 파일을 만든다.
 export AI_USAGE_WIDGET_PHONE_URL=http://127.0.0.1:18080
 node -e '
   require("http").createServer((request, response) => {
     let body = "";
     request.on("data", (part) => (body += part)).on("end", () => {
-      const fs = require("fs"), [log, started] = process.argv.slice(1), text = decodeURIComponent(body.replaceAll("+", " "));
+      const fs = require("fs"), [log, started, asked] = process.argv.slice(1), text = decodeURIComponent(body.replaceAll("+", " "));
       if (request.url.endsWith("/getMe")) return response.end(`{"ok":true,"result":{"username":"my_usage_bot"}}`);
       if (request.url.endsWith("/getUpdates")) {
-        const message = `{"update_id":1,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"}}}`;
-        return response.end(`{"ok":true,"result":[${fs.existsSync(started) ? message : ""}]}`);
+        const message = (id, text) => `{"update_id":${id},"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"date":${Math.floor(Date.now() / 1000)},"text":"${text}"}}`;
+        const messages = [fs.existsSync(started) && message(1, `/start ${fs.readFileSync(started, "utf8").trim()}`), fs.existsSync(asked) && message(2, "/usage")];
+        const received = Math.max(new URLSearchParams(body).get("offset") ?? 0, 1) - 1;
+        return response.end(`{"ok":true,"result":[${messages.slice(received).filter(Boolean)}]}`);
       }
+      if (request.url.endsWith("/setMyCommands")) return response.end(`{"ok":true,"result":true}`);
       fs.appendFileSync(log, `${request.method} ${request.url} ${request.headers.at ?? "now"} ${text}\n`);
       response.end(`{"ok":true,"result":{}}`);
     });
   }).listen(18080, "127.0.0.1");
-' "$work/phone" "$work/started" & phone=$!
+' "$work/phone" "$work/started" "$work/asked" & phone=$!
 # 브라우저를 대신해 열려고 한 주소를 적는다.
 mkdir "$work/browser" && printf '#!/bin/sh\necho "$1" >> "%s"\n' "$work/opened" > "$work/browser/xdg-open" && chmod +x "$work/browser/xdg-open"
 export PATH=$work/browser:$PATH
@@ -103,13 +106,13 @@ sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
 
 # Codex를 맨 위로 올린다.
-xdotool mousemove 397 758 click 1
+xdotool mousemove 397 834 click 1
 ordered() { tr -d ' \n' < "$AI_USAGE_WIDGET_DATA_DIR/settings.json" | grep -q '"providerOrder":\["codex","claude-code"'; }
 wait_for 5 ordered || fail "순서가 바뀌지 않음 (settings.png에서 화살표의 위치가 바뀌었는지 확인)"
 sleep 1
 
 # 맨 위로 온 Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
-xdotool mousemove 46 691 click 1
+xdotool mousemove 46 767 click 1
 sleep 1.5
 import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
 wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
@@ -132,17 +135,17 @@ wait_for 5 window "AI Usage Widget" || fail "최소화한 뒤 다시 실행해�
 eval "$(geometry)"
 [ "$X,$Y" = 200,150 ] || fail "최소화한 뒤 원래 자리로 돌아오지 않음: $X,$Y"
 
-# 설정 창을 끝까지 내려 맨 아래의 "고급"을 펼치고 "Claude Code에 연결"을 누른다. 위젯과 겹치지 않는 왼쪽 끝을 쓴다.
+# 설정 창을 끝까지 내려 맨 아래에서 두 번째인 "고급"을 펼치고 "Claude Code에 연결"을 누른다. 위젯과 겹치지 않는 왼쪽 끝을 쓴다.
 claude_settings=$HOME/.claude/settings.json
 mkdir -p "$HOME/.claude" && echo '{"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' > "$claude_settings"
 eval "$(xdotool getwindowgeometry --shell "$(window "AI Usage Widget 설정")")"
 scroll_down() { xdotool mousemove 90 $((HEIGHT - 60)) click --repeat 40 --delay 20 5; sleep 1; }
 scroll_down
 import -window "$(window "AI Usage Widget 설정")" "$out/advanced.png"
-xdotool mousemove 50 $((HEIGHT - 30)) click 1
+xdotool mousemove 50 $((HEIGHT - 65)) click 1
 sleep 0.5
 scroll_down
-xdotool mousemove 50 $((HEIGHT - 35)) click 1
+xdotool mousemove 50 $((HEIGHT - 70)) click 1
 wait_for 5 grep -q usage-bridge "$claude_settings" || fail "연결 버튼을 눌러도 statusline이 연결되지 않음"
 status_line=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).statusLine.command' "$claude_settings")
 usage() { echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":$1,\"resets_at\":$(($(date -d "$soon" +%s) + $2))}}}" | sh -c "$status_line"; }
@@ -156,7 +159,7 @@ wait_for 3 grep -q '"claude-code/five_hour":{"used":2,' "$AI_USAGE_WIDGET_DATA_D
 wait_for 3 grep -q '5시간 한도 · 사용 100% → 2%' "$work/notifications" || { cat "$work/notifications"; fail "초기화 알림이 운영체제에 가지 않음"; }
 grep -q '7일 한도가 하루 안에 초기화됩니다' "$work/notifications" || fail "7일 한도의 하루 전 알림이 운영체제에 가지 않음"
 grep -o 'string "Claude Code [^"]*"' "$work/notifications" | sort -u
-xdotool mousemove 50 $((HEIGHT - 35)) click 1
+xdotool mousemove 50 $((HEIGHT - 70)) click 1
 wait_for 5 grep -q '"command": *"echo mine"' "$claude_settings" || fail "연결을 해제해도 원래 statusline으로 돌아오지 않음"
 import -window root "$out/connected.png"
 
@@ -220,16 +223,24 @@ settings_window=$(window "AI Usage Widget 설정")
 xdotool windowsize "$settings_window" 460 900
 sleep 2
 import -window "$settings_window" "$out/telegram.png"
-xdotool mousemove 90 670 click 1
+xdotool mousemove 90 747 click 1
 wait_for 5 grep -qx 'https://t.me/BotFather' "$work/opened" || fail "BotFather를 열지 않음 (telegram.png에서 버튼의 위치가 바뀌었는지 확인)"
 token=123456:test-token_test-token_test-token
-xdotool mousemove 150 731 click 1
+xdotool mousemove 150 808 click 1
 xdotool type "$token"
 xdotool key Return
 sleep 4
 import -window "$settings_window" "$out/telegram-waiting.png"
 ! setting my_usage_bot || fail "봇에게 말을 걸기 전에 연결함"
-touch "$work/started"
+xdotool mousemove 50 800 click 1
+bot_link='^https://t.me/my_usage_bot?start=[0-9]\{6\}$'
+wait_for 5 grep -q "$bot_link" "$work/opened" || fail "봇과의 대화를 열지 않음 (telegram-waiting.png에서 버튼의 위치가 바뀌었는지 확인)"
+code=$(grep "$bot_link" "$work/opened" | tail -c 7)
+# 번호를 모르는 사람이 먼저 말을 걸면 연결하지 않는다.
+[ "$code" = 111111 ] && echo 222222 > "$work/started" || echo 111111 > "$work/started"
+sleep 4
+! setting my_usage_bot || fail "번호가 다른데 연결함"
+echo "$code" > "$work/started"
 wait_for 10 setting '"telegramBot": "my_usage_bot"' || fail "봇에게 말을 걸어도 연결되지 않음"
 sleep 1
 import -window "$settings_window" "$out/telegram-connected.png"
@@ -241,7 +252,10 @@ usage 100 18000 >/dev/null
 wait_for 3 grep -q '"claude-code/five_hour":{"used":100' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다시 다 쓴 한도가 기록되지 않음"
 [ "$(wc -l < "$work/phone")" = 1 ] || { cat "$work/phone"; fail "초기화되기 전에 텔레그램으로 보냄"; }
 usage 2 36000 >/dev/null
-wait_for 5 grep -qxF "${hello}AI 사용 한도가 초기화됐습니다" "$work/phone" || { cat "$work/phone"; fail "초기화를 텔레그램으로 알리지 않음"; }
+wait_for 5 grep -qxF "${hello}Claude Code 5시간 한도가 초기화됐습니다" "$work/phone" || { cat "$work/phone"; fail "초기화를 텔레그램으로 알리지 않음"; }
 sleep 2
 [ "$(wc -l < "$work/phone")" = 2 ] || { cat "$work/phone"; fail "같은 초기화를 여러 번 알림"; }
+touch "$work/asked"
+wait_for 5 grep -qF "${hello}Claude Code · " "$work/phone" || { cat "$work/phone"; fail "사용량을 물어도 답하지 않음"; }
+grep -qE -- "^- 5시간: 사용 [0-9]+%" "$work/phone" || { cat "$work/phone"; fail "답한 사용량이 다름"; }
 echo "통과"

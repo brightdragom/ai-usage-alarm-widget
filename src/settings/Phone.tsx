@@ -6,6 +6,9 @@ import type { Settings } from "../usage/contract";
 const ASK_EVERY_MS = 1000;
 const GIVE_UP_MS = 10 * 60_000;
 
+/** 봇에게 말을 건 사람이 이 화면 앞에 있는 사람인지 확인할 여섯 자리 번호. */
+const newCode = () => String(crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000).padStart(6, "0");
+
 /** 고른 앱으로 알림을 받기 위해 할 일. */
 export function PhoneSetup({ settings }: { settings: Settings }) {
   if (settings.phoneApp === "ntfy") return settings.phoneTopic === null ? null : <Ntfy topic={settings.phoneTopic} />;
@@ -30,7 +33,10 @@ function Ntfy({ topic }: { topic: string }) {
           <Test />
         </li>
       </ol>
-      <p>미리 예약하므로 컴퓨터가 꺼져 있어도 옵니다. 알림을 꺼도 이미 예약한 것은 올 수 있습니다. 채널 이름을 아는 사람은 이 알림을 볼 수 있습니다.</p>
+      <p>
+        미리 예약하므로 컴퓨터가 꺼져 있어도 옵니다. 알림을 꺼도 이미 예약한 것은 올 수 있습니다. 채널 이름을 아는 사람은 이 알림을 볼 수 있어 도구
+        이름은 넣지 않습니다.
+      </p>
     </div>
   );
 }
@@ -45,6 +51,9 @@ function Telegram({ bot }: { bot: string }) {
   return (
     <>
       <span>{`@${bot}에 연결되어 있습니다.`}</span>
+      <p>
+        봇에게 <code>/usage</code>를 보내면 지금 사용량을, <code>/refresh</code>를 보내면 새로 조회해서 답합니다. 나와의 대화에만 답합니다.
+      </p>
       <Test>
         <button type="button" onClick={disconnect}>
           텔레그램 연결 해제
@@ -58,23 +67,23 @@ function Telegram({ bot }: { bot: string }) {
 function TelegramConnect() {
   const source = useSource();
   const [token, setToken] = useState("");
-  const [trying, setTrying] = useState(false);
+  const [code, setCode] = useState<string>();
   const [bot, setBot] = useState<string>();
   const [error, setError] = useState<string>();
 
   // 연결되면 설정이 바뀌어 이 화면이 사라진다.
   useEffect(() => {
-    if (!trying) return undefined;
+    if (code === undefined) return undefined;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const until = Date.now() + GIVE_UP_MS;
     const stop = (reason: string) => {
-      setTrying(false);
+      setCode(undefined);
       setBot(undefined);
       setError(reason);
     };
     const ask = () => {
-      source.connectTelegram(token).then(
+      source.connectTelegram(token, code).then(
         (name) => {
           if (stopped) return;
           if (Date.now() > until) return stop("시간이 지나 연결을 그만두었습니다. 다시 눌러 주세요.");
@@ -91,32 +100,35 @@ function TelegramConnect() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [source, token, trying]);
+  }, [source, token, code]);
 
   const connect = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(undefined);
-    setTrying(true);
+    setCode(newCode());
   };
-  const open = (name: string) => {
+  const open = (name: string, withCode: string | null) => {
     setError(undefined);
-    source.openTelegram(name).catch((reason: unknown) => setError(String(reason)));
+    source.openTelegram(name, withCode).catch((reason: unknown) => setError(String(reason)));
   };
   const alert = error !== undefined && <p role="alert">{error}</p>;
 
-  if (trying && bot !== undefined) {
+  if (code !== undefined && bot !== undefined) {
     return (
       <>
-        <output>{`텔레그램에서 @${bot}을 열고 시작을 누르세요. 누르면 연결됩니다.`}</output>
-        <p>전에 쓰던 봇이라 시작 버튼이 없으면 아무 메시지나 보내세요.</p>
+        <output>{`아래 버튼으로 @${bot}을 열고 시작을 누르세요. 누르면 연결됩니다.`}</output>
+        <p>휴대폰에서 하거나 시작 버튼이 없으면 봇에게 연결 번호를 보내세요. 다른 사람이 연결하지 못하게 확인하는 번호입니다.</p>
+        <output>
+          연결 번호 <strong>{code}</strong>
+        </output>
         <span className="group">
-          <button type="button" onClick={() => open(bot)}>
+          <button type="button" onClick={() => open(bot, code)}>
             내 봇 열기
           </button>
           <button
             type="button"
             onClick={() => {
-              setTrying(false);
+              setCode(undefined);
               setBot(undefined);
             }}
           >
@@ -132,7 +144,7 @@ function TelegramConnect() {
       <ol>
         <li>
           텔레그램의 BotFather에게 <code>/newbot</code>을 보내고, 묻는 대로 봇의 이름과 아이디를 정합니다. 아이디는 bot으로 끝나야 합니다.
-          <button type="button" onClick={() => open("BotFather")}>
+          <button type="button" onClick={() => open("BotFather", null)}>
             BotFather 열기
           </button>
         </li>
@@ -145,11 +157,11 @@ function TelegramConnect() {
               placeholder="토큰"
               autoComplete="off"
               value={token}
-              disabled={trying}
+              disabled={code !== undefined}
               onChange={(event) => setToken(event.target.value)}
             />
-            <button type="submit" disabled={trying || token.trim() === ""}>
-              {trying ? "확인하는 중" : "텔레그램 연결"}
+            <button type="submit" disabled={code !== undefined || token.trim() === ""}>
+              {code === undefined ? "텔레그램 연결" : "확인하는 중"}
             </button>
           </form>
         </li>

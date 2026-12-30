@@ -1,5 +1,6 @@
 //! 도구를 언제 다시 조회할지 정한다.
 
+use crate::log;
 use crate::provider::Provider;
 use crate::snapshot::Status;
 
@@ -14,7 +15,7 @@ const BUSY_FACTOR: i64 = 5;
 /// 도구가 새 기간을 반영할 때까지 잠깐 기다린다.
 const RESET_GRACE_SECS: i64 = 5;
 /// 이만큼 확인이 끊겼다면 절전에서 깨어난 것으로 본다. 확인은 매초 한다.
-const WAKE_GAP_SECS: i64 = 60;
+pub(crate) const WAKE_GAP_SECS: i64 = 60;
 
 #[derive(Debug, Clone, Copy)]
 struct Entry {
@@ -85,7 +86,14 @@ impl Schedule {
     /// 지금 조회할 도구를 골라 조회 중으로 표시한다. 끝나면 `finished`를 불러야 다시 고른다.
     pub fn start(&mut self, now: i64) -> Vec<Provider> {
         // 시계가 과거로 바뀌면 예정 시각이 너무 멀어지므로 양쪽 방향을 모두 본다.
-        if (now - self.last_check).abs() > WAKE_GAP_SECS {
+        let gap = now - self.last_check;
+        if gap.abs() > WAKE_GAP_SECS {
+            if self.last_check != 0 {
+                log::write(format_args!(
+                    "{}분 만에 다시 확인함 (절전이나 시계 변경)",
+                    gap / 60
+                ));
+            }
             self.make_due();
         }
         self.last_check = now;
@@ -166,7 +174,8 @@ impl Schedule {
     }
 }
 
-fn interval_for(provider: Provider, interval: i64) -> i64 {
+/// 사용자가 고른 간격이 `interval`일 때 그 도구를 실제로 조회하는 간격.
+pub(crate) fn interval_for(provider: Provider, interval: i64) -> i64 {
     if provider.is_api() {
         interval.max(API_INTERVAL_SECS)
     } else {

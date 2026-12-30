@@ -9,6 +9,7 @@ use std::{env, fs, io, iter};
 
 use crate::api;
 use crate::locate::Locator;
+use crate::log;
 use crate::process::{Cleanup, Output, Process, ProcessError};
 use crate::provider::{Provider, claude_code, codex};
 use crate::secret::{self, ApiKey};
@@ -175,7 +176,9 @@ fn crashed(provider: Provider) -> UsageSnapshot {
 
 fn poll(config: &Config, provider: Provider) -> UsageSnapshot {
     if provider.is_api() {
-        return poll_api(config, provider);
+        let snapshot = poll_api(config, provider);
+        log::change(provider.id(), outcome(&snapshot));
+        return snapshot;
     }
     poll_tool(config, provider).1
 }
@@ -184,13 +187,24 @@ fn poll(config: &Config, provider: Provider) -> UsageSnapshot {
 /// 공식 설치 프로그램은 npm이나 Homebrew로 설치한 예전 것을 지우지 않아, 새로 설치해도 예전 것이 먼저 잡힐 수 있다.
 fn poll_tool(config: &Config, provider: Provider) -> (Option<PathBuf>, UsageSnapshot) {
     let mut unusable = None;
-    for program in config.candidates(provider) {
+    for (index, program) in config.candidates(provider).enumerate() {
         let result = match provider {
             Provider::ClaudeCode => poll_claude_code(config, &program),
             Provider::Codex => poll_codex(config, &program),
             Provider::OpenAiApi | Provider::ClaudeApi => break,
         };
-        let snapshot = result.unwrap_or_else(|error| failed(provider, reason(error)));
+        // 경로 대신 몇 번째로 찾은 것인지 적는다.
+        let subject = format!("{} 프로그램 {}", provider.id(), index + 1);
+        let snapshot = match result {
+            Ok(snapshot) => {
+                log::change(&subject, outcome(&snapshot));
+                snapshot
+            }
+            Err(error) => {
+                log::change(&subject, format_args!("실행 실패 {error:?}"));
+                failed(provider, reason(error))
+            }
+        };
         let usable = !snapshot
             .reason
             .is_some_and(|reason| reason.needs_install() || reason == Reason::PermissionDenied);
@@ -200,7 +214,17 @@ fn poll_tool(config: &Config, provider: Provider) -> (Option<PathBuf>, UsageSnap
             return (Some(program), snapshot);
         }
     }
-    unusable.unwrap_or_else(|| (None, failed(provider, Reason::NotInstalled)))
+    unusable.unwrap_or_else(|| {
+        log::change(&format!("{} 프로그램", provider.id()), "찾지 못함");
+        (None, failed(provider, Reason::NotInstalled))
+    })
+}
+
+fn outcome(snapshot: &UsageSnapshot) -> String {
+    match snapshot.reason {
+        Some(reason) => format!("{:?} {reason:?}", snapshot.status),
+        None => "읽음".to_owned(),
+    }
 }
 
 fn failed(provider: Provider, reason: Reason) -> UsageSnapshot {

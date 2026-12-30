@@ -5,7 +5,7 @@ members = ["crates/usage-core", "crates/usage-bridge", "src-tauri"]
 default-members = ["crates/usage-core", "crates/usage-bridge"]
 
 [workspace.package]
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 publish = false
 
@@ -16,7 +16,8 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 dirs = "7"
 keyring = "4"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
-jiff = { version = "1", default-features = false, features = ["std"] }
+# 알림과 기록에 현지 시각을 쓴다. Windows에는 시간대 자료가 없어 함께 넣는다.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 getrandom = "0.4"
 process-wrap = { version = "11", default-features = false, features = ["std", "creation-flags", "job-object", "process-group", "kill-on-drop"] }
 tempfile = "3"

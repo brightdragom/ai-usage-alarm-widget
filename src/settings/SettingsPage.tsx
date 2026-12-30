@@ -5,6 +5,7 @@ import { type Connection, LAYOUTS, PHONE_APPS, POLL_MINUTES, type Reason, RESET_
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
 import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 import { PhoneSetup } from "./Phone";
+import { ProblemLog } from "./ProblemLog";
 import { RecentAlerts } from "./RecentAlerts";
 
 const SIZE_TEXT = { small: "작게", medium: "보통", large: "크게" };
@@ -59,6 +60,16 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
             ))}
           </span>
         </div>
+        <Check
+          label="이 속도면 초기화 전에 바닥날 것 같을 때 알림"
+          checked={settings.runOutAlerts}
+          onChange={(runOutAlerts) => set({ runOutAlerts })}
+        />
+        <Check
+          label="로그인이 풀리거나 조회가 멈추면 알림"
+          checked={settings.stoppedAlerts}
+          onChange={(stoppedAlerts) => set({ stoppedAlerts })}
+        />
         <Choice
           label="초기화 알림"
           value={settings.resetAlerts}
@@ -76,7 +87,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
           disabled={settings.resetAlerts === "off"}
           onChange={(phoneAlerts) => set({ phoneAlerts })}
         />
-        <p>텔레그램이나 ntfy로 보냅니다. 도구 이름과 사용률은 보내지 않습니다.</p>
+        <p>텔레그램이나 ntfy로 보냅니다. 텔레그램에는 초기화된 도구의 이름도 보내고, 봇에게 물으면 사용량을 답합니다.</p>
         {phone && (
           <Choice
             label="휴대폰에서 받을 앱"
@@ -92,6 +103,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
       <Tools settings={settings} set={set} />
       <Apis settings={settings} onChange={onChange} />
       <StatuslineConnection />
+      <ProblemLog />
     </main>
   );
 }
