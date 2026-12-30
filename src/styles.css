@@ -1,6 +1,9 @@
 /* 색은 두 가지 역할만 한다: 회사 구분(이름 옆 점)과 위험 단계(막대와 표시). */
 :root {
   font: 13px/1.4 system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  /* 한국어 단어가 줄 끝에서 끊기지 않게 한다. 빈칸 없이 긴 경로와 명령은 끊는다. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .widget,
@@ -514,6 +517,25 @@ button.window[aria-pressed="true"] {
 
 .group {
   gap: 14px;
+}
+
+.phone {
+  display: grid;
+  gap: 8px;
+}
+
+.phone ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.phone output {
+  display: block;
+  margin-top: 4px;
+  font: 600 16px/1.4 ui-monospace, Consolas, monospace;
+  user-select: all;
 }
 
 .tool {

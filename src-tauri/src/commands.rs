@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 use usage_core::{
-    ApiKey, ConnectStep, Connection, HistorySeries, Provider, Settings, StatuslineConnector,
-    UsageSnapshot, secret,
+    ApiKey, ConnectStep, Connection, HistorySeries, Monitor, Provider, Settings,
+    StatuslineConnector, UsageSnapshot, secret,
 };
 
 use crate::app::{self, App};
@@ -64,6 +64,8 @@ pub fn update_settings(app: AppHandle, settings: Settings) -> Settings {
             api_budgets,
             // 자동 시작은 `set_autostart`가 관리한다.
             autostart: current.autostart,
+            // 채널은 처음 켤 때 앱이 만든다. 창에는 만들기 전의 값이 있을 수 있다.
+            phone_topic: current.phone_topic.take(),
             ..settings
         };
     })
@@ -177,6 +179,11 @@ pub fn set_connected(connected: bool) -> Result<Connection> {
         connector.disconnect().map_err(text)?;
     }
     connector.state().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn test_phone_alert(app: State<'_, App>) -> Result<()> {
+    app.monitor().map_or(Ok(()), Monitor::test_phone)
 }
 
 // Windows에서는 동기 명령 안에서 창을 만들면 멈춘다.

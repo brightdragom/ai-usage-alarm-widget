@@ -11,7 +11,7 @@
 | `get_history` | `provider`, `spanSecs` | `HistorySeries[]`. 지금부터 `spanSecs` 이전까지. 점이 많으면 240개 안팎으로 솎는다 |
 | `refresh` | 없음 | 없음. 조회를 시작하기만 한다. 결과는 `usage-changed`로 알린다 |
 | `get_settings` | 없음 | `Settings` |
-| `update_settings` | `settings` | 실제로 적용된 `Settings`. `position`은 무시한다 (창이 관리한다). `apiBudgets`는 이미 등록한 API의 예산만 바꾼다 |
+| `update_settings` | `settings` | 실제로 적용된 `Settings`. `position`, `autostart`, `phoneTopic`은 무시한다 (앱이 관리한다). `phoneAlerts`를 처음 켜면 `phoneTopic`을 만들어 돌려준다. `apiBudgets`는 이미 등록한 API의 예산만 바꾼다 |
 | `set_api_key` | `provider`, `key` | 바뀐 `Settings`. 키는 OS 보안 저장소에만 두고 다시 돌려주지 않는다. `provider`는 `openai-api`나 `claude-api` |
 | `delete_api_key` | `provider` | 바뀐 `Settings`. 키, 예산, 그 API의 이력을 함께 지운다 |
 | `connect_tool` | `provider` | 없음. 도구가 없으면 공식 설치 스크립트로 설치하고, 로그인하지 않았으면 브라우저 로그인을 연다. 끝나거나 취소할 때까지 돌아오지 않는다 |
@@ -21,6 +21,7 @@
 | `set_autostart` | `enabled` | 바뀐 뒤의 `boolean`. 설정의 `autostart`에도 남겨, 설치 프로그램이 등록을 지우면 되살린다 |
 | `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |
 | `set_connected` | `connected` | 바뀐 뒤의 연결 상태 |
+| `test_phone_alert` | 없음 | 없음. 휴대폰에 시험 알림을 보낸다. `phoneAlerts`가 꺼져 있으면 아무것도 하지 않는다 |
 | `open_settings` | 없음 | 없음. 이미 열려 있으면 앞으로 가져온다 |
 | `get_version` | 없음 | 앱의 버전. `"0.2.0"` 같은 문자열 |
 | `fit_widget` | `width`, `height` | 없음. 위젯 창의 크기를 내용에 맞춘다. 화면 밖으로 나가지 않게 자리도 옮긴다 |
@@ -39,3 +40,4 @@
 - `HistorySeries[]`: `examples/history.json`. `resetsAt`이 달라지는 지점이 리셋이다. 근거가 부족하면 `forecast`가 `null`이다.
 - `Settings`: `examples/settings.json`. 데이터 폴더의 `settings.json`도 같은 형식이다.
   `apiBudgets`에는 키를 등록한 API만 있고, 값은 월 예산(달러)이다. 예산을 정하지 않았으면 `null`이다.
+  `resetAlerts`는 `off`, `used_up`(다 쓴 한도만), `high`(80% 넘게 쓴 한도도), `all` 가운데 하나다. 0.3.0까지 쓰던 `refillAlerts`가 `false`이면 `off`로 읽는다.

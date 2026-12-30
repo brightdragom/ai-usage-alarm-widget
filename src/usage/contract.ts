@@ -80,10 +80,13 @@ export interface HistorySeries {
 export const SIZES = ["small", "medium", "large"] as const;
 export const LAYOUTS = ["vertical", "horizontal"] as const;
 export const THEMES = ["system", "light", "dark"] as const;
+/** 초기화를 알릴 한도: 없음, 다 쓴 것만, 80% 넘게 쓴 것도, 모두. */
+export const RESET_ALERTS = ["off", "used_up", "high", "all"] as const;
 
 export type Size = (typeof SIZES)[number];
 export type Layout = (typeof LAYOUTS)[number];
 export type Theme = (typeof THEMES)[number];
+export type ResetAlerts = (typeof RESET_ALERTS)[number];
 
 export interface Settings {
   size: Size;
@@ -96,8 +99,13 @@ export interface Settings {
   autostart: boolean;
   pollIntervalSecs: number;
   alertPercents: number[];
-  /** 다 쓴 한도가 다시 채워지면 알린다. */
-  refillAlerts: boolean;
+  resetAlerts: ResetAlerts;
+  /** 많이 남은 7일 한도가 초기화되기 하루 전에 알린다. */
+  earlyResetAlerts: boolean;
+  /** 초기화를 휴대폰으로도 알린다. 외부 서버를 거친다. */
+  phoneAlerts: boolean;
+  /** 휴대폰 앱에서 구독할 채널. 셸이 만들고 관리한다. */
+  phoneTopic: string | null;
   hiddenProviders: string[];
   /** 사용자가 정한 도구의 순서. 여기에 없는 도구는 그 뒤에 기본 순서로 놓는다. */
   providerOrder: string[];

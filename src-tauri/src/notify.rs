@@ -1,5 +1,6 @@
-//! 임계값을 넘었거나 다 쓴 한도가 다시 채워졌다는 알림.
+//! 임계값을 넘었거나, 한도가 초기화됐거나, 곧 초기화된다는 알림.
 
+use jiff::{Timestamp, tz::TimeZone};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 use usage_core::{Alert, AlertKind};
@@ -7,14 +8,14 @@ use usage_core::{Alert, AlertKind};
 use crate::tray::{label, provider_name};
 
 pub fn show(app: &AppHandle, alert: &Alert) {
-    let (title, body) = text(alert);
+    let (title, body) = text(alert, TimeZone::system());
     let result = app.notification().builder().title(title).body(body).show();
     if let Err(error) = result {
         eprintln!("알림을 보내지 못함: {error}");
     }
 }
 
-fn text(alert: &Alert) -> (String, String) {
+fn text(alert: &Alert, zone: TimeZone) -> (String, String) {
     let used = alert.window.used_percent.unwrap_or_default();
     let (name, label) = (provider_name(&alert.provider), label(&alert.window));
     match alert.kind {
@@ -22,11 +23,31 @@ fn text(alert: &Alert) -> (String, String) {
             format!("{name} 사용률 {used:.0}%"),
             format!("기준: {label}"),
         ),
-        AlertKind::Refilled => (
-            format!("{name} 한도가 다시 채워졌습니다"),
-            format!("{label} 한도 · 사용 {used:.0}%"),
+        AlertKind::Reset { before, .. } => (
+            format!("{name} 한도가 초기화됐습니다"),
+            format!("{label} 한도 · 사용 {before}% → {used:.0}%"),
         ),
+        AlertKind::ResetsSoon => {
+            let left = format!("{:.0}% 남음", 100.0 - used);
+            let at = alert.window.resets_at.and_then(|at| time(at, zone));
+            (
+                format!("{name} {label} 한도가 하루 안에 초기화됩니다"),
+                at.map_or(left.clone(), |at| format!("{at}에 초기화 · {left}")),
+            )
+        }
     }
+}
+
+/// 알림 목록에서 나중에 읽어도 헷갈리지 않게 "내일" 대신 날짜를 쓴다.
+fn time(at: i64, zone: TimeZone) -> Option<String> {
+    let at = Timestamp::from_second(at).ok()?.to_zoned_datetime(zone);
+    let half = if at.hour() < 12 { "오전" } else { "오후" };
+    let hour = (at.hour() + 11) % 12 + 1;
+    let mut text = format!("{}월 {}일 {half} {hour}시", at.month(), at.day());
+    if at.minute() != 0 {
+        text += &format!(" {}분", at.minute());
+    }
+    Some(text)
 }
 
 #[cfg(test)]
@@ -35,34 +56,45 @@ mod tests {
 
     use super::*;
 
+    fn alert(minutes: u32, used: f64, resets_at: Option<i64>, kind: AlertKind) -> (String, String) {
+        let alert = Alert {
+            provider: "codex".into(),
+            window: UsageWindow {
+                id: "primary".into(),
+                group: None,
+                window_minutes: Some(minutes),
+                used_percent: Some(used),
+                resets_at,
+                disabled: false,
+            },
+            kind,
+        };
+        text(&alert, TimeZone::fixed(jiff::tz::offset(9)))
+    }
+
     #[test]
     fn says_which_limit_and_how_much_is_used() {
-        let text = |kind, used| {
-            text(&Alert {
-                provider: "codex".into(),
-                window: UsageWindow {
-                    id: "primary".into(),
-                    group: None,
-                    window_minutes: Some(300),
-                    used_percent: Some(used),
-                    resets_at: None,
-                    disabled: false,
-                },
-                kind,
-            })
+        let (title, body) = alert(300, 84.2, None, AlertKind::Over(80));
+        assert_eq!(title, "ChatGPT · Codex 사용률 84%");
+        assert_eq!(body, "기준: 5시간");
+
+        let reset = AlertKind::Reset {
+            before: 84,
+            at: None,
         };
-        let over = ("ChatGPT · Codex 사용률 84%", "기준: 5시간");
-        assert_eq!(
-            text(AlertKind::Over(80), 84.2),
-            (over.0.into(), over.1.into())
-        );
-        let refilled = (
-            "ChatGPT · Codex 한도가 다시 채워졌습니다",
-            "5시간 한도 · 사용 2%",
-        );
-        assert_eq!(
-            text(AlertKind::Refilled, 2.0),
-            (refilled.0.into(), refilled.1.into())
-        );
+        let (title, body) = alert(300, 2.0, None, reset);
+        assert_eq!(title, "ChatGPT · Codex 한도가 초기화됐습니다");
+        assert_eq!(body, "5시간 한도 · 사용 84% → 2%");
+    }
+
+    #[test]
+    fn says_when_a_weekly_limit_resets_in_local_time() {
+        // 2025-02-01 14:26:40 UTC
+        let at = Some(1_738_420_000);
+        let (title, body) = alert(10_080, 38.0, at, AlertKind::ResetsSoon);
+        assert_eq!(title, "ChatGPT · Codex 7일 한도가 하루 안에 초기화됩니다");
+        assert_eq!(body, "2월 1일 오후 11시 26분에 초기화 · 62% 남음");
+        let noon = time(1_738_420_000 - 26 * 60 - 40 - 11 * 3600, TimeZone::UTC);
+        assert_eq!(noon.as_deref(), Some("2월 1일 오전 3시"));
     }
 }

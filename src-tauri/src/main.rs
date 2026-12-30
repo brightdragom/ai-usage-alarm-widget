@@ -38,6 +38,7 @@ fn main() -> tauri::Result<()> {
             commands::set_autostart,
             commands::get_connection,
             commands::set_connected,
+            commands::test_phone_alert,
             commands::open_settings,
             commands::get_version,
             commands::fit_widget,

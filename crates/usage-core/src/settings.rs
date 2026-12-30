@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::file;
+use crate::phone;
 use crate::placement::Position;
 use crate::schedule::{DEFAULT_INTERVAL_SECS, MIN_INTERVAL_SECS};
 
@@ -25,8 +26,14 @@ pub struct Settings {
     pub poll_interval_secs: i64,
     /// 이 사용률(%)을 넘으면 알린다. 비어 있으면 알리지 않는다.
     pub alert_percents: Vec<u32>,
-    /// 다 쓴 한도가 다시 채워지면 알린다.
-    pub refill_alerts: bool,
+    /// 얼마나 쓴 한도가 초기화될 때 알릴지.
+    pub reset_alerts: ResetAlerts,
+    /// 많이 남은 7일 한도가 초기화되기 하루 전에 알린다.
+    pub early_reset_alerts: bool,
+    /// 초기화를 휴대폰으로도 알린다. 외부 서버를 거치므로 사용자가 켜야만 한다.
+    pub phone_alerts: bool,
+    /// 휴대폰 앱에서 구독할 채널. 이름을 아는 사람은 알림을 볼 수 있다. 처음 켤 때 만든다.
+    pub phone_topic: Option<String>,
     pub hidden_providers: Vec<String>,
     /// 사용자가 정한 도구의 순서. 여기에 없는 도구는 그 뒤에 기본 순서로 놓는다.
     pub provider_order: Vec<String>,
@@ -63,6 +70,29 @@ pub enum Theme {
     Dark,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResetAlerts {
+    Off,
+    /// 다 쓴 한도만.
+    UsedUp,
+    /// 80% 넘게 쓴 한도도.
+    High,
+    All,
+}
+
+impl ResetAlerts {
+    /// 초기화되기 전에 이만큼(%) 썼으면 알린다.
+    pub(crate) fn min_used(self) -> Option<u32> {
+        match self {
+            Self::Off => None,
+            Self::UsedUp => Some(100),
+            Self::High => Some(80),
+            Self::All => Some(1),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -74,7 +104,10 @@ impl Default for Settings {
             autostart: false,
             poll_interval_secs: DEFAULT_INTERVAL_SECS,
             alert_percents: vec![80, 95],
-            refill_alerts: true,
+            reset_alerts: ResetAlerts::High,
+            early_reset_alerts: true,
+            phone_alerts: false,
+            phone_topic: None,
             hidden_providers: Vec::new(),
             provider_order: Vec::new(),
             collapsed_trends: Vec::new(),
@@ -99,7 +132,12 @@ impl Settings {
             Err(error) => return Err(error),
         };
         match serde_json::from_str::<Self>(&text) {
-            Ok(settings) => Ok(settings.sanitized()),
+            Ok(mut settings) => {
+                if had_refill_alerts_off(&text) {
+                    settings.reset_alerts = ResetAlerts::Off;
+                }
+                Ok(settings.sanitized())
+            }
             Err(_) => {
                 fs::rename(&path, path.with_extension("broken.json"))?;
                 Ok(Self::default())
@@ -117,8 +155,25 @@ impl Settings {
         for budget in self.api_budgets.values_mut() {
             *budget = budget.filter(|budget| *budget > 0.0);
         }
+        self.phone_topic = self.phone_topic.filter(|topic| phone::is_topic(topic));
+        if self.phone_alerts && self.phone_topic.is_none() {
+            self.phone_topic = phone::new_topic();
+            self.phone_alerts = self.phone_topic.is_some();
+        }
         self
     }
+}
+
+/// 0.3.0까지는 초기화 알림을 `refillAlerts`로 켜고 껐다. 꺼 둔 사용자에게 다시 알리지 않는다.
+fn had_refill_alerts_off(text: &str) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Old {
+        refill_alerts: Option<bool>,
+        reset_alerts: Option<ResetAlerts>,
+    }
+    serde_json::from_str::<Old>(text)
+        .is_ok_and(|old| old.refill_alerts == Some(false) && old.reset_alerts.is_none())
 }
 
 #[cfg(test)]
@@ -136,6 +191,43 @@ mod tests {
         assert_eq!(settings.size, WidgetSize::Small);
         assert_eq!(settings.poll_interval_secs, 60);
         assert!(settings.always_on_top);
+    }
+
+    #[test]
+    fn turned_off_reset_alerts_stay_off_after_an_update() {
+        let load = |text: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("settings.json"), text).unwrap();
+            Settings::load(dir.path()).unwrap().reset_alerts
+        };
+        assert_eq!(load(r#"{"refillAlerts":false}"#), ResetAlerts::Off);
+        assert_eq!(load(r#"{"refillAlerts":true}"#), ResetAlerts::High);
+        let both = r#"{"refillAlerts":false,"resetAlerts":"used_up"}"#;
+        assert_eq!(load(both), ResetAlerts::UsedUp);
+    }
+
+    #[test]
+    fn a_phone_channel_is_made_once_and_kept() {
+        assert_eq!(Settings::default().sanitized().phone_topic, None);
+        let on = Settings {
+            phone_alerts: true,
+            ..Settings::default()
+        }
+        .sanitized();
+        let topic = on.phone_topic.clone().unwrap();
+        assert!(phone::is_topic(&topic), "{topic}");
+        let off = Settings {
+            phone_alerts: false,
+            ..on
+        }
+        .sanitized();
+        assert_eq!(off.phone_topic, Some(topic));
+
+        let unsafe_topic = Settings {
+            phone_topic: Some("a/b?c".into()),
+            ..Settings::default()
+        };
+        assert_eq!(unsafe_topic.sanitized().phone_topic, None);
     }
 
     #[test]

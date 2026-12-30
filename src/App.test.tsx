@@ -265,12 +265,29 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" })).toBeTruthy();
 });
 
-test("설정에서 버전을 확인하고 한도 회복 알림을 끈다", async () => {
+test("설정에서 버전을 확인하고 초기화 알림을 바꾼다", async () => {
   const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
   show([], {}, { updateSettings, version: async () => "1.2.3" }, "settings");
   expect(await screen.findByText("버전 1.2.3")).toBeTruthy();
-  fireEvent.click(screen.getByLabelText("다 쓴 한도가 다시 채워지면 알림"));
-  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, refillAlerts: false });
+  fireEvent.change(screen.getByLabelText("초기화 알림"), { target: { value: "off" } });
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, resetAlerts: "off" });
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("초기화를 휴대폰으로도 알림").disabled).toBe(true));
+});
+
+test("휴대폰 알림을 켜면 채널 이름이 나오고 시험해 볼 수 있다", async () => {
+  // 채널은 앱이 만들어 돌려준다.
+  const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => ({ ...next, phoneTopic: "ai-test-test-test" }));
+  const testPhoneAlert = vi.fn<Source["testPhoneAlert"]>(async () => undefined);
+  show([], {}, { updateSettings, testPhoneAlert }, "settings");
+  const phone = await screen.findByLabelText("초기화를 휴대폰으로도 알림");
+  expect(screen.queryByText("시험 알림 보내기")).toBeNull();
+  fireEvent.click(phone);
+  expect((await screen.findByLabelText("채널 이름")).textContent).toBe("ai-test-test-test");
+  fireEvent.click(screen.getByText("시험 알림 보내기"));
+  expect(await screen.findByText("보냈습니다. 휴대폰을 확인하세요.")).toBeTruthy();
+  testPhoneAlert.mockRejectedValue("알림 서버에 연결하지 못했습니다");
+  fireEvent.click(screen.getByText("시험 알림 보내기"));
+  expect((await screen.findByRole("alert")).textContent).toContain("알림 서버에 연결하지 못했습니다");
 });
 
 const buttonNamed = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });

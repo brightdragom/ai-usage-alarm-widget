@@ -35,7 +35,7 @@ case "${1:-}" in
     in_container npx vite build
     in_container node scripts/build-bridge.cjs
     in_container cargo build -p ai-usage-widget --features tauri/custom-protocol
-    in_container dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
+    in_container dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1000x24" \
       scripts/linux-shell/smoke.sh "$root/target/linux-shell/debug/ai-usage-widget" "$root/target/linux-shell/shots"
     mkdir -p "$out" && cp "$root"/target/linux-shell/shots/*.png "$out"
     ;;

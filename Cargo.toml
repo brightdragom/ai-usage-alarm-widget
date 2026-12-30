@@ -5,7 +5,7 @@ members = ["crates/usage-core", "crates/usage-bridge", "src-tauri"]
 default-members = ["crates/usage-core", "crates/usage-bridge"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 publish = false
 
@@ -17,6 +17,7 @@ dirs = "7"
 keyring = "4"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 jiff = { version = "1", default-features = false, features = ["std"] }
+getrandom = "0.4"
 process-wrap = { version = "11", default-features = false, features = ["std", "creation-flags", "job-object", "process-group", "kill-on-drop"] }
 tempfile = "3"
 # process-wrap과 같은 버전을 써서 두 벌을 빌드하지 않는다.

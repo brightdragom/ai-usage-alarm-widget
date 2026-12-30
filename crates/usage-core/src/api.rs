@@ -22,19 +22,9 @@ pub(crate) fn default_base(provider: Provider) -> &'static str {
     }
 }
 
-pub(crate) fn poll(
-    provider: Provider,
-    base: &str,
-    key: &ApiKey,
-    budget: Option<f64>,
-    now: i64,
-    timeout: Duration,
-) -> UsageSnapshot {
-    let failed = |reason| UsageSnapshot::failed(provider, Source::AdminApi, reason);
-    let Some((month_start, _)) = spend::month(now) else {
-        return failed(Reason::PollFailed);
-    };
-    let agent: Agent = Agent::config_builder()
+/// 응답 코드는 부른 쪽이 직접 확인한다.
+pub(crate) fn agent(timeout: Duration) -> Agent {
+    Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         // 다른 주소로 넘기는 응답을 따라가면 키가 그쪽으로 전달될 수 있다.
@@ -48,8 +38,22 @@ pub(crate) fn poll(
                 .build(),
         )
         .build()
-        .into();
+        .into()
+}
 
+pub(crate) fn poll(
+    provider: Provider,
+    base: &str,
+    key: &ApiKey,
+    budget: Option<f64>,
+    now: i64,
+    timeout: Duration,
+) -> UsageSnapshot {
+    let failed = |reason| UsageSnapshot::failed(provider, Source::AdminApi, reason);
+    let Some((month_start, _)) = spend::month(now) else {
+        return failed(Reason::PollFailed);
+    };
+    let agent = agent(timeout);
     let mut responses: Vec<spend::Response> = Vec::new();
     let mut page = None;
     while responses.len() < MAX_PAGES {
@@ -98,14 +102,14 @@ pub(crate) fn poll(
 pub(crate) mod tests {
     use super::*;
     use crate::snapshot::Status;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
 
     const NOW: i64 = 1_738_420_000;
 
-    /// 정해진 응답을 차례로 돌려주고 받은 요청의 머리글을 모은다.
+    /// 정해진 응답을 차례로 돌려주고 받은 요청의 머리글과 본문을 모은다.
     pub(crate) fn server(responses: Vec<(&'static str, String)>) -> (String, Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -113,12 +117,26 @@ pub(crate) mod tests {
         thread::spawn(move || {
             for (status, body) in responses {
                 let (mut stream, _) = listener.accept().unwrap();
-                let head: Vec<String> = BufReader::new(stream.try_clone().unwrap())
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let head: Vec<String> = (&mut reader)
                     .lines()
                     .map_while(Result::ok)
                     .take_while(|line| !line.is_empty())
                     .collect();
-                sender.send(head.join("\n")).unwrap();
+                let length = head.iter().find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("content-length: ")?
+                        .parse()
+                        .ok()
+                });
+                let mut sent = String::new();
+                reader
+                    .take(length.unwrap_or(0))
+                    .read_to_string(&mut sent)
+                    .unwrap();
+                sender
+                    .send(format!("{}\n\n{sent}", head.join("\n")))
+                    .unwrap();
                 let length = body.len();
                 write!(stream, "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}").unwrap();
             }

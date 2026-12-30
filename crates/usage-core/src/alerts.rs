@@ -1,4 +1,4 @@
-//! 사용률이 임계값을 넘었을 때 한 리셋 주기에 한 번만 알리고, 다 쓴 한도가 다시 채워지면 알린다.
+//! 사용률이 임계값을 넘었을 때 한 리셋 주기에 한 번만 알리고, 한도가 초기화될 때와 그 전에도 알린다.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -8,15 +8,22 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::file;
+use crate::phone;
 use crate::provider::Provider;
+use crate::settings::{ResetAlerts, Settings};
 use crate::snapshot::{Status, UsageSnapshot, UsageWindow};
 
 const SAME_PERIOD_SECS: i64 = 60;
-/// 리셋 시각으로 새 기간인지 알 수 없을 때, 이 아래로 내려가야 다시 채워진 것으로 본다.
-/// 같은 기간에 99%와 100%를 오가는 것은 채워진 것이 아니다.
-const REFILLED_BELOW: f64 = 90.0;
-/// 컴퓨터를 오래 껐다 켰을 때, 채워진 지 이만큼 지난 소식은 알리지 않는다.
-const OLD_NEWS_SECS: i64 = 24 * 60 * 60;
+/// 다 쓴 한도는 같은 기간이라도 이 아래로 내려가면 다시 쓸 수 있게 된 것으로 본다.
+/// 같은 기간에 99%와 100%를 오가는 것은 초기화된 것이 아니다.
+const USABLE_BELOW: f64 = 90.0;
+const DAY_SECS: i64 = 24 * 60 * 60;
+/// 컴퓨터를 오래 껐다 켰을 때, 초기화된 지 이만큼 지난 소식은 알리지 않는다.
+const OLD_NEWS_SECS: i64 = DAY_SECS;
+/// 이보다 긴 한도만 미리 알린다. 5시간 한도는 금방 다시 찬다.
+const EARLY_WINDOW_MINUTES: u32 = 7 * 24 * 60;
+/// 이만큼(%) 넘게 썼으면 남은 양이 적어 미리 알리지 않는다.
+const EARLY_MAX_USED: f64 = 70.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alert {
@@ -29,8 +36,28 @@ pub struct Alert {
 pub enum AlertKind {
     /// 임계값을 넘었다. 넘어선 임계값 가운데 가장 높은 것.
     Over(u32),
-    /// 다 쓴 한도가 다시 채워졌다.
-    Refilled,
+    /// 한도가 초기화됐다. 그 전까지 쓴 비율과 예정됐던 시각.
+    Reset { before: u32, at: Option<i64> },
+    /// 많이 남은 한도가 하루 안에 초기화된다.
+    ResetsSoon,
+}
+
+/// 무엇을 알릴지.
+#[derive(Debug, Clone)]
+pub(crate) struct Rules {
+    thresholds: Vec<u32>,
+    reset: ResetAlerts,
+    early: bool,
+}
+
+impl Rules {
+    pub fn new(settings: &Settings) -> Self {
+        Self {
+            thresholds: settings.alert_percents.clone(),
+            reset: settings.reset_alerts,
+            early: settings.early_reset_alerts,
+        }
+    }
 }
 
 /// 마지막으로 알린 임계값과 그때의 리셋 시각.
@@ -40,13 +67,31 @@ struct Sent {
     resets_at: Option<i64>,
 }
 
-/// 앱을 다시 켜도 같은 알림을 반복하지 않고, 꺼져 있는 동안 채워진 것도 알 수 있게 파일에 남긴다.
+/// 이번 기간에 가장 많이 쓴 비율과 알려진 리셋 시각.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Period {
+    used: u32,
+    resets_at: Option<i64>,
+}
+
+/// 앱을 다시 켜도 같은 알림을 반복하지 않고, 꺼져 있는 동안 초기화된 것도 알 수 있게 파일에 남긴다.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
-    /// 다 쓴 한도와 그때 알려진 리셋 시각.
     #[serde(default)]
+    periods: BTreeMap<String, Period>,
+    /// 도구마다 마지막으로 본 값의 측정 시각.
+    #[serde(default)]
+    seen: BTreeMap<String, i64>,
+    /// 하루 전에 알린 한도와 그 리셋 시각.
+    #[serde(default)]
+    early: BTreeMap<String, i64>,
+    /// 휴대폰 알림을 마지막으로 맡긴 한도와 그 시각.
+    #[serde(default)]
+    phone: BTreeMap<String, i64>,
+    /// 0.3.0까지는 다 쓴 한도만 적었다. 읽은 뒤 `periods`로 옮긴다.
+    #[serde(default, skip_serializing)]
     exhausted: BTreeMap<String, Option<i64>>,
-    /// `exhausted`가 없던 버전의 파일은 이것만 최상위에 두었다.
+    /// 처음 버전의 파일은 이것만 최상위에 두었다.
     #[serde(flatten)]
     sent: BTreeMap<String, Sent>,
 }
@@ -59,42 +104,54 @@ pub(crate) struct Alerts {
 impl Alerts {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("alerts.json");
-        let record = fs::read_to_string(&path)
+        let mut record: Record = fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
+        for (key, resets_at) in std::mem::take(&mut record.exhausted) {
+            let used = 100;
+            record
+                .periods
+                .entry(key)
+                .or_insert(Period { used, resets_at });
+        }
         Self { path, record }
     }
 
     /// 새로 알릴 것을 골라 알린 것으로 기록한다.
-    pub fn check(
-        &mut self,
-        snapshots: &[UsageSnapshot],
-        thresholds: &[u32],
-        refills: bool,
-    ) -> Vec<Alert> {
+    pub fn check(&mut self, snapshots: &[UsageSnapshot], rules: &Rules, now: i64) -> Vec<Alert> {
         let before = self.record.clone();
         let mut alerts = Vec::new();
-        for snapshot in snapshots.iter().filter(|s| s.status == Status::Ok) {
-            for window in snapshot.windows.iter().filter(|w| !w.disabled) {
-                let over = self.crossed(&snapshot.provider, window, thresholds);
-                let refilled = self.refilled(snapshot, window) && refills;
-                let kinds = [
-                    over.map(AlertKind::Over),
-                    refilled.then_some(AlertKind::Refilled),
-                ];
-                alerts.extend(kinds.into_iter().flatten().map(|kind| Alert {
-                    provider: snapshot.provider.clone(),
-                    window: window.clone(),
-                    kind,
-                }));
-            }
+        for (snapshot, window) in measured(snapshots).filter(|(snapshot, _)| {
+            // 다시 켜면 조회하기 전에 파일에 남은 옛 값이 먼저 보인다. 이것으로 판단하면 이미 알린 것을 또 알린다.
+            // 시계를 되돌렸다면 기록한 시각이 미래일 수 있다.
+            let seen = before.seen.get(&snapshot.provider);
+            !seen.is_some_and(|seen| *seen <= now && snapshot.observed_at < Some(*seen))
+        }) {
+            let observed_at = snapshot.observed_at.unwrap_or(now);
+            self.record
+                .seen
+                .insert(snapshot.provider.clone(), observed_at);
+            let over = self.crossed(&snapshot.provider, window, &rules.thresholds);
+            let reset = self
+                .reset(snapshot, window, now)
+                .filter(|period| is_worth_telling(period.used, rules.reset));
+            let soon = rules.early && self.resets_soon(snapshot, window, now);
+            let kinds = [
+                over.map(AlertKind::Over),
+                reset.map(|Period { used, resets_at }| AlertKind::Reset {
+                    before: used,
+                    at: resets_at,
+                }),
+                soon.then_some(AlertKind::ResetsSoon),
+            ];
+            alerts.extend(kinds.into_iter().flatten().map(|kind| Alert {
+                provider: snapshot.provider.clone(),
+                window: window.clone(),
+                kind,
+            }));
         }
-        if self.record != before
-            && let Err(error) = self.save()
-        {
-            eprintln!("알림 기록을 저장하지 못함: {error}");
-        }
+        self.save_if_changed(&before);
         alerts
     }
 
@@ -127,53 +184,188 @@ impl Alerts {
         Some(threshold)
     }
 
-    /// 다 썼던 한도가 다시 채워져 그 도구를 쓸 수 있게 됐는지.
-    fn refilled(&mut self, snapshot: &UsageSnapshot, window: &UsageWindow) -> bool {
-        // 월 예산은 사용자가 정한 금액이라 다 써도 막히지 않는다.
-        if Provider::from_id(&snapshot.provider).is_none_or(Provider::is_api) {
-            return false;
+    /// 한도가 초기화되어 그 도구를 새로 쓸 수 있게 됐으면 지난 기간의 기록.
+    fn reset(
+        &mut self,
+        snapshot: &UsageSnapshot,
+        window: &UsageWindow,
+        now: i64,
+    ) -> Option<Period> {
+        if !is_tool(snapshot) {
+            return None;
         }
-        let Some(used) = window.used_percent else {
-            return false;
+        let used = window.used_percent?;
+        let current = Period {
+            used: rounded(used),
+            resets_at: window.resets_at,
         };
-        let key = format!("{}/{}", snapshot.provider, window.id);
-        let exhausted = &mut self.record.exhausted;
-        let known = exhausted.get(&key).copied();
-        if is_exhausted(window) {
-            exhausted.insert(key, window.resets_at.or(known.flatten()));
-            return false;
-        }
-        let Some(resets_at) = known else {
-            return false;
+        let key = key(snapshot, window);
+        let Some(last) = self.record.periods.get(&key).copied() else {
+            self.record.periods.insert(key, current);
+            return None;
         };
-        if same_period(resets_at, window.resets_at) && used >= REFILLED_BELOW {
-            return false;
+        let same = same_period(last.resets_at, window.resets_at);
+        let due = last
+            .resets_at
+            .is_some_and(|at| at <= now + SAME_PERIOD_SECS);
+        let dropped = if !same && due {
+            // 새 기간인데 줄지 않았다면 리셋 시각만 밀린 것일 수 있다.
+            current.used < last.used
+        } else if last.used >= 100 {
+            used < USABLE_BELOW
+        } else {
+            // 리셋 시각이 그대로면 한도가 늘어난 것이다. 예정보다 이르거나 시각을 모르면 크게 줄었을 때만 초기화로 본다.
+            // 조회할 때마다 시각이 밀리는 도구가 있어도 조금 줄 때마다 알리지 않기 위해서다.
+            let unchanged = same && last.resets_at.is_some() && window.resets_at.is_some();
+            !unchanged && current.used < last.used.div_ceil(2)
+        };
+        if same && !dropped {
+            let period = Period {
+                used: last.used.max(current.used),
+                resets_at: window.resets_at.or(last.resets_at),
+            };
+            self.record.periods.insert(key, period);
+            return None;
         }
-        exhausted.remove(&key);
-        let old_news = resets_at
-            .zip(snapshot.observed_at)
-            .is_some_and(|(at, now)| now - at > OLD_NEWS_SECS);
-        !old_news && !is_blocked(snapshot, window)
+        self.record.periods.insert(key, current);
+        let old_news = last.resets_at.is_some_and(|at| now - at > OLD_NEWS_SECS);
+        (dropped && !old_news && !blockers(snapshot, window).any(|_| true)).then_some(last)
     }
 
-    fn save(&self) -> io::Result<()> {
-        file::replace(&self.path, &serde_json::to_vec(&self.record)?)
+    /// 많이 남은 긴 한도가 하루 안에 초기화되는지. 한 기간에 한 번만 `true`.
+    fn resets_soon(&mut self, snapshot: &UsageSnapshot, window: &UsageWindow, now: i64) -> bool {
+        let is_long = |window: &UsageWindow| {
+            window
+                .window_minutes
+                .is_some_and(|minutes| minutes >= EARLY_WINDOW_MINUTES)
+        };
+        // 모델별 한도는 전체 한도와 함께 초기화되므로 전체 한도가 있으면 그것만 알린다.
+        let is_part = window.group.is_some()
+            && snapshot
+                .windows
+                .iter()
+                .any(|other| other.group.is_none() && is_long(other));
+        if !is_tool(snapshot) || !is_long(window) || is_part {
+            return false;
+        }
+        let (Some(used), Some(resets_at)) = (window.used_percent, window.resets_at) else {
+            return false;
+        };
+        let key = key(snapshot, window);
+        let told = self.record.early.get(&key).copied();
+        if used > EARLY_MAX_USED
+            || !(1..=DAY_SECS).contains(&(resets_at - now))
+            || (told.is_some() && same_period(told, Some(resets_at)))
+        {
+            return false;
+        }
+        self.record.early.insert(key, resets_at);
+        true
+    }
+
+    /// 휴대폰 알림을 새로 맡겨야 하는 한도와 시각. 맡기고 나면 `scheduled`를 불러야 반복하지 않는다.
+    ///
+    /// 맡긴 알림은 취소할 수 없다. 이미 알릴 만큼 쓴 한도만 맡기고, 맡긴 시각이 지나기 전에는 같은 한도를 또 맡기지 않는다.
+    pub fn to_schedule(
+        &self,
+        snapshots: &[UsageSnapshot],
+        rules: &Rules,
+        now: i64,
+    ) -> Vec<(String, i64)> {
+        let mut found: Vec<(String, i64)> = Vec::new();
+        for (snapshot, window) in measured(snapshots).filter(|(snapshot, _)| is_tool(snapshot)) {
+            let (Some(used), Some(at)) = (window.used_percent, window.resets_at) else {
+                continue;
+            };
+            // 다른 한도에 더 늦게까지 막히면 초기화돼도 쓸 수 없다.
+            let blocked = blockers(snapshot, window)
+                .any(|other| other.resets_at.is_none_or(|other| other > at));
+            let key = key(snapshot, window);
+            let waiting = self.record.phone.get(&key).is_some_and(|at| *at > now);
+            // 문구에 도구 이름이 없으므로 함께 초기화되는 한도는 하나만 알리면 된다.
+            let repeated = found
+                .iter()
+                .any(|(_, other)| same_period(Some(*other), Some(at)));
+            if is_worth_telling(rounded(used), rules.reset)
+                && phone::can_schedule(at, now)
+                && !blocked
+                && !waiting
+                && !repeated
+                && !self.is_scheduled(at)
+            {
+                found.push((key, at));
+            }
+        }
+        found
+    }
+
+    /// 어떤 한도로든 그 시각에 알림을 맡겨 두었는지.
+    pub fn is_scheduled(&self, at: i64) -> bool {
+        let mut times = self.record.phone.values();
+        times.any(|time| same_period(Some(*time), Some(at)))
+    }
+
+    pub fn scheduled(&mut self, key: String, at: i64) {
+        let before = self.record.clone();
+        self.record.phone.insert(key, at);
+        self.save_if_changed(&before);
+    }
+
+    fn save_if_changed(&self, before: &Record) {
+        if self.record == *before {
+            return;
+        }
+        let result = serde_json::to_vec(&self.record)
+            .map_err(io::Error::from)
+            .and_then(|text| file::replace(&self.path, &text));
+        if let Err(error) = result {
+            eprintln!("알림 기록을 저장하지 못함: {error}");
+        }
     }
 }
 
-/// 화면에 100%로 보이는지.
-fn is_exhausted(window: &UsageWindow) -> bool {
-    window
-        .used_percent
-        .is_some_and(|used| used.round() >= 100.0)
+/// 지금 값을 믿을 수 있는 한도.
+fn measured(snapshots: &[UsageSnapshot]) -> impl Iterator<Item = (&UsageSnapshot, &UsageWindow)> {
+    snapshots
+        .iter()
+        .filter(|snapshot| snapshot.status == Status::Ok)
+        .flat_map(|snapshot| {
+            snapshot
+                .windows
+                .iter()
+                .map(move |window| (snapshot, window))
+        })
+        .filter(|(_, window)| !window.disabled)
 }
 
-/// 이 한도가 채워져도 함께 걸리는 다른 한도를 다 써서 쓸 수 없는지. 모델별 한도는 다른 모델을 막지 않는다.
-fn is_blocked(snapshot: &UsageSnapshot, window: &UsageWindow) -> bool {
-    snapshot.windows.iter().any(|other| {
+/// 월 예산은 사용자가 정한 금액이라 다 써도 막히지 않고, 초기화돼도 새로 생기는 것이 없다.
+fn is_tool(snapshot: &UsageSnapshot) -> bool {
+    Provider::from_id(&snapshot.provider).is_some_and(|provider| !provider.is_api())
+}
+
+fn is_worth_telling(used: u32, alerts: ResetAlerts) -> bool {
+    alerts.min_used().is_some_and(|from| used >= from)
+}
+
+fn key(snapshot: &UsageSnapshot, window: &UsageWindow) -> String {
+    format!("{}/{}", snapshot.provider, window.id)
+}
+
+/// 화면에 보이는 정수 비율.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rounded(used: f64) -> u32 {
+    used.round().clamp(0.0, f64::from(u32::MAX)) as u32
+}
+
+/// 다 써서 이 한도까지 쓸 수 없게 막는 다른 한도. 모델별 한도는 다른 모델을 막지 않는다.
+fn blockers<'a>(
+    snapshot: &'a UsageSnapshot,
+    window: &'a UsageWindow,
+) -> impl Iterator<Item = &'a UsageWindow> {
+    snapshot.windows.iter().filter(|other| {
         other.id != window.id
             && !other.disabled
-            && is_exhausted(other)
+            && other.used_percent.is_some_and(|used| rounded(used) >= 100)
             && (other.group.is_none() || other.group == window.group)
     })
 }
@@ -205,20 +397,46 @@ mod tests {
         UsageSnapshot::measured(Provider::ClaudeCode, Source::Cli, T, vec![window])
     }
 
+    fn rules(reset: ResetAlerts) -> Rules {
+        Rules {
+            thresholds: Vec::new(),
+            reset,
+            early: false,
+        }
+    }
+
     fn sent(alerts: &mut Alerts, used: f64, resets_at: Option<i64>) -> Vec<u32> {
-        let found = alerts.check(&[snapshot(used, resets_at)], &[80, 95], false);
+        let rules = Rules {
+            thresholds: vec![80, 95],
+            ..rules(ResetAlerts::Off)
+        };
+        let found = alerts.check(&[snapshot(used, resets_at)], &rules, T);
         let over = |alert: Alert| match alert.kind {
             AlertKind::Over(threshold) => threshold,
-            AlertKind::Refilled => panic!("꺼 둔 알림이 나옴"),
+            other => panic!("꺼 둔 알림이 나옴: {other:?}"),
         };
         found.into_iter().map(over).collect()
     }
 
-    /// 다시 채워졌다고 알린 한도의 이름.
+    /// 초기화됐다고 알린 한도와 그 전까지 쓴 비율.
+    fn reset_with(
+        alerts: &mut Alerts,
+        snapshot: UsageSnapshot,
+        from: ResetAlerts,
+    ) -> Vec<(String, u32)> {
+        let now = snapshot.observed_at.unwrap();
+        let found = alerts.check(&[snapshot], &rules(from), now);
+        let reset = |alert: Alert| match alert.kind {
+            AlertKind::Reset { before, .. } => (alert.window.id, before),
+            other => panic!("꺼 둔 알림이 나옴: {other:?}"),
+        };
+        found.into_iter().map(reset).collect()
+    }
+
+    /// 다 쓴 한도만 알리도록 했을 때 초기화됐다고 알린 한도.
     fn refilled(alerts: &mut Alerts, snapshot: UsageSnapshot) -> Vec<String> {
-        let found = alerts.check(&[snapshot], &[], true);
-        assert!(found.iter().all(|alert| alert.kind == AlertKind::Refilled));
-        found.into_iter().map(|alert| alert.window.id).collect()
+        let found = reset_with(alerts, snapshot, ResetAlerts::UsedUp);
+        found.into_iter().map(|(id, _)| id).collect()
     }
 
     /// 5시간, 7일, 모델별 7일 한도.
@@ -280,14 +498,18 @@ mod tests {
     fn old_or_failed_values_do_not_alert() {
         let dir = tempfile::tempdir().unwrap();
         let mut alerts = Alerts::load(dir.path());
+        let rules = Rules {
+            thresholds: vec![80],
+            ..rules(ResetAlerts::All)
+        };
         let old = snapshot(99.0, None).at(T + 3600);
         let failed = UsageSnapshot {
             status: Status::Error,
             reason: Some(Reason::PollFailed),
             ..snapshot(99.0, None)
         };
-        assert!(alerts.check(&[old, failed], &[80], true).is_empty());
-        assert!(alerts.check(&[snapshot(99.0, None)], &[], true).is_empty());
+        assert!(alerts.check(&[old, failed], &rules, T).is_empty());
+        assert!(alerts.record.periods.is_empty());
     }
 
     #[test]
@@ -298,16 +520,157 @@ mod tests {
         let none = [""; 0];
         assert_eq!(refilled(&mut alerts, snapshot(97.0, period)), none);
         assert_eq!(refilled(&mut alerts, snapshot(3.0, next)), none); // 다 쓰지 않았다
+
+        let mut alerts = Alerts::load(tempfile::tempdir().unwrap().path());
         assert_eq!(refilled(&mut alerts, snapshot(99.6, period)), none);
         assert_eq!(refilled(&mut alerts, snapshot(99.0, period)), none); // 같은 기간의 흔들림
 
         let mut alerts = Alerts::load(dir.path());
+        assert_eq!(refilled(&mut alerts, snapshot(100.0, next)), none); // 시각만 밀렸다
+        let next = Some(T + 3600 + 10 * 3600);
         assert_eq!(refilled(&mut alerts, snapshot(2.0, next)), ["five_hour"]);
         assert_eq!(refilled(&mut alerts, snapshot(3.0, next)), none);
 
         // 쓰기 시작하기 전에는 리셋 시각을 알려주지 않는 도구가 있다.
         assert_eq!(refilled(&mut alerts, snapshot(100.0, period)), none);
         assert_eq!(refilled(&mut alerts, snapshot(0.0, None)), ["five_hour"]);
+    }
+
+    #[test]
+    fn the_chosen_level_decides_which_resets_are_told() {
+        let (period, next) = (Some(T + 3600), Some(T + 3600 + 5 * 3600));
+        let told = |used, from| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut alerts = Alerts::load(dir.path());
+            assert_eq!(reset_with(&mut alerts, snapshot(used, period), from), []);
+            // 같은 기간에 조금 내려가도 가장 많이 쓴 비율을 기억한다.
+            let less = snapshot(used - 1.0, period);
+            assert_eq!(reset_with(&mut alerts, less, from), []);
+            let found = reset_with(&mut alerts, snapshot(0.0, next), from);
+            found.first().map(|(_, before)| *before)
+        };
+        assert_eq!(told(100.0, ResetAlerts::Off), None);
+        assert_eq!(told(84.0, ResetAlerts::UsedUp), None);
+        assert_eq!(told(84.0, ResetAlerts::High), Some(84));
+        assert_eq!(told(79.0, ResetAlerts::High), None);
+        assert_eq!(told(5.0, ResetAlerts::All), Some(5));
+    }
+
+    #[test]
+    fn a_raised_limit_is_not_a_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let period = Some(T + 3600);
+        let from = ResetAlerts::High;
+        assert_eq!(reset_with(&mut alerts, snapshot(84.0, period), from), []);
+        assert_eq!(reset_with(&mut alerts, snapshot(41.0, period), from), []);
+        // 리셋 시각을 알려주지 않으면 크게 줄었을 때만 초기화로 본다.
+        assert_eq!(reset_with(&mut alerts, snapshot(80.0, None), from), []);
+        let told = reset_with(&mut alerts, snapshot(3.0, None), from);
+        assert_eq!(told, [("five_hour".to_owned(), 84)]);
+    }
+
+    #[test]
+    fn an_older_value_shown_first_after_a_restart_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |observed_at, used, resets_at| UsageSnapshot {
+            observed_at: Some(observed_at),
+            ..snapshot(used, Some(resets_at))
+        };
+        let all = Rules {
+            thresholds: vec![80, 95],
+            ..rules(ResetAlerts::High)
+        };
+        let latest = [at(T + 600, 84.0, T + 9000)];
+        let mut alerts = Alerts::load(dir.path());
+        assert_eq!(alerts.check(&latest, &all, T + 600).len(), 1);
+
+        // 같은 기간의 옛 값과, 기간이 다른 옛 값.
+        for old in [at(T, 30.0, T + 9000), at(T, 2.0, T + 27_000)] {
+            let mut alerts = Alerts::load(dir.path());
+            assert_eq!(alerts.check(&[old], &all, T + 900), []);
+            assert_eq!(alerts.check(&latest, &all, T + 901), []);
+        }
+        // 시계를 되돌린 뒤에도 다시 알린다.
+        let mut alerts = Alerts::load(dir.path());
+        let earlier = [at(T - 9000, 96.0, T)];
+        assert_eq!(alerts.check(&earlier, &all, T - 9000).len(), 1);
+    }
+
+    #[test]
+    fn a_reset_time_that_keeps_moving_is_not_a_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        for step in 0..10 {
+            let used = 90.0 - f64::from(step);
+            let sliding = snapshot(used, Some(T + 18_000 + i64::from(step) * 300));
+            assert_eq!(reset_with(&mut alerts, sliding, ResetAlerts::All), []);
+        }
+        // 예정보다 일찍 초기화되면 크게 준다.
+        let early = snapshot(1.0, Some(T + 40_000));
+        assert_eq!(reset_with(&mut alerts, early, ResetAlerts::High).len(), 1);
+    }
+
+    #[test]
+    fn a_weekly_limit_with_plenty_left_is_told_once_a_day_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let week = T + 3 * DAY_SECS;
+        let mut soon = |used: f64, now: i64| {
+            let mut snapshot = three(now, [10.0, used, 20.0], now + 3600);
+            for window in &mut snapshot.windows[1..] {
+                window.window_minutes = Some(10_080);
+            }
+            let rules = Rules {
+                early: true,
+                ..rules(ResetAlerts::Off)
+            };
+            let found = alerts.check(&[snapshot], &rules, now);
+            assert!(found.iter().all(|a| a.kind == AlertKind::ResetsSoon));
+            let ids: Vec<_> = found.into_iter().map(|alert| alert.window.id).collect();
+            ids
+        };
+        let none = [""; 0];
+        assert_eq!(soon(38.0, week - DAY_SECS - 60), none);
+        assert_eq!(soon(71.0, week - DAY_SECS + 60), none);
+        assert_eq!(soon(38.0, week - DAY_SECS + 120), ["seven_day"]);
+        assert_eq!(soon(39.0, week - 3600), none);
+    }
+
+    #[test]
+    fn a_phone_message_is_scheduled_once_and_only_when_the_tool_is_usable_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let reset = T + 3600;
+        let week = T + 3 * DAY_SECS;
+        let high = rules(ResetAlerts::High);
+        let at = |alerts: &Alerts, used, now| -> Vec<i64> {
+            let found = alerts.to_schedule(&[three(now, used, reset)], &high, now);
+            found.into_iter().map(|(_, at)| at).collect()
+        };
+        assert_eq!(at(&alerts, [79.0, 10.0, 10.0], T), [0; 0]);
+        assert_eq!(at(&alerts, [84.0, 10.0, 10.0], T), [reset]);
+        // 7일 한도를 다 썼으면 5시간 한도가 초기화돼도 쓸 수 없다. 7일은 아직 맡길 수 없을 만큼 멀다.
+        assert_eq!(at(&alerts, [84.0, 100.0, 10.0], T), [0; 0]);
+        // 함께 초기화되는 전체 한도와 모델별 한도는 한 번만 알린다.
+        assert_eq!(at(&alerts, [0.0, 90.0, 95.0], T + DAY_SECS), [week]);
+
+        alerts.scheduled("claude-code/five_hour".into(), reset);
+        let alerts = Alerts::load(dir.path());
+        assert!(alerts.is_scheduled(reset + 1));
+        assert!(!alerts.is_scheduled(reset + 3600));
+        assert_eq!(at(&alerts, [96.0, 10.0, 10.0], T + 60), [0; 0]);
+        // 리셋 시각이 밀려도 맡긴 시각이 지나기 전에는 또 맡기지 않는다.
+        let moved = |now| {
+            let snapshot = three(now, [96.0, 10.0, 10.0], reset + 1800);
+            alerts.to_schedule(&[snapshot], &high, now)
+        };
+        assert!(moved(T + 60).is_empty());
+        let next = ("claude-code/five_hour".to_owned(), reset + 1800);
+        assert_eq!(moved(reset + 1), [next]);
+        let off = rules(ResetAlerts::Off);
+        let used_up = [three(T, [100.0, 10.0, 10.0], reset + 3600)];
+        assert!(alerts.to_schedule(&used_up, &off, T).is_empty());
     }
 
     #[test]
@@ -370,5 +733,17 @@ mod tests {
         assert_eq!(sent(&mut alerts, 85.0, Some(T)), [0; 0]);
         assert_eq!(sent(&mut alerts, 96.0, Some(T)), [95]);
         assert_eq!(sent(&mut Alerts::load(dir.path()), 96.0, Some(T)), [0; 0]);
+    }
+
+    #[test]
+    fn a_limit_used_up_before_the_update_is_still_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = format!(
+            r#"{{"exhausted":{{"claude-code/five_hour":{T}}},"claude-code/five_hour":{{"threshold":95,"resets_at":{T}}}}}"#
+        );
+        fs::write(dir.path().join("alerts.json"), old).unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let next = snapshot(2.0, Some(T + 5 * 3600));
+        assert_eq!(refilled(&mut alerts, next), ["five_hour"]);
     }
 }

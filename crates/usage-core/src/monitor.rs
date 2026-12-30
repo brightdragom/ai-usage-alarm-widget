@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
-use crate::alerts::{Alert, Alerts};
+use crate::alerts::{Alert, AlertKind, Alerts, Rules};
 use crate::collect::{Config, collect, unix_now};
 use crate::connect::{self, ConnectError, ConnectStep};
 use crate::history::{History, HistorySeries};
+use crate::phone;
 use crate::process::WAIT_POLL;
 use crate::provider::Provider;
 use crate::settings::Settings;
@@ -20,6 +21,10 @@ use crate::tracker::Tracker;
 const TICK: Duration = Duration::from_secs(1);
 /// 연결한 뒤 첫 조회가 끝났는지 확인하는 간격.
 const CONNECT_POLL: Duration = Duration::from_millis(100);
+
+const PHONE_TIMEOUT: Duration = Duration::from_secs(15);
+/// 휴대폰 알림을 맡기지 못했을 때 다시 해 보기까지의 간격.
+const PHONE_RETRY_SECS: i64 = 5 * 60;
 
 /// 버려지면 조회를 멈춘다. 이미 실행 중인 CLI는 끝나거나 시간이 다 되면 정리된다.
 pub struct Monitor {
@@ -35,9 +40,25 @@ struct State {
     config: Config,
     tracker: Tracker,
     alerts: Alerts,
-    alert_percents: Vec<u32>,
-    refill_alerts: bool,
+    rules: Rules,
+    phone: Phone,
     connecting: BTreeMap<&'static str, Connecting>,
+}
+
+struct Phone {
+    /// 켜 두었을 때만 있다.
+    topic: Option<String>,
+    sending: bool,
+    retry_at: i64,
+}
+
+impl Phone {
+    fn topic(settings: &Settings) -> Option<String> {
+        settings
+            .phone_topic
+            .clone()
+            .filter(|_| settings.phone_alerts)
+    }
 }
 
 struct Connecting {
@@ -68,8 +89,12 @@ impl Monitor {
             state: Mutex::new(State {
                 tracker: Tracker::new(config.data_dir.clone(), history, settings),
                 alerts: Alerts::load(&config.data_dir),
-                alert_percents: settings.alert_percents.clone(),
-                refill_alerts: settings.refill_alerts,
+                rules: Rules::new(settings),
+                phone: Phone {
+                    topic: Phone::topic(settings),
+                    sending: false,
+                    retry_at: 0,
+                },
                 connecting: BTreeMap::new(),
                 config,
             }),
@@ -101,8 +126,8 @@ impl Monitor {
         let mut state = self.shared.lock();
         let changed = state.config.apply(settings);
         state.tracker.apply(settings, unix_now());
-        state.alert_percents.clone_from(&settings.alert_percents);
-        state.refill_alerts = settings.refill_alerts;
+        state.rules = Rules::new(settings);
+        state.phone.topic = Phone::topic(settings);
         for provider in changed {
             state.tracker.restart(provider);
         }
@@ -114,6 +139,22 @@ impl Monitor {
     pub fn key_changed(&self, provider: Provider) {
         self.shared.lock().tracker.restart(provider);
         self.shared.tick();
+    }
+
+    /// 휴대폰에 시험 알림을 보낸다. 켜 두지 않았으면 아무것도 하지 않는다.
+    pub fn test_phone(&self) -> Result<(), String> {
+        let state = self.shared.lock();
+        let (topic, base) = (state.phone.topic.clone(), state.config.phone_base.clone());
+        drop(state);
+        topic.map_or(Ok(()), |topic| {
+            phone::send(
+                base.as_deref(),
+                &topic,
+                phone::TEST_TEXT,
+                None,
+                PHONE_TIMEOUT,
+            )
+        })
     }
 
     /// 도구를 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 몇 분이고 돌아오지 않는다.
@@ -210,24 +251,86 @@ impl Shared {
         self.publish(state, now);
     }
 
-    fn publish(&self, mut state: MutexGuard<'_, State>, now: i64) {
-        if !state.tracker.advance(now) {
-            return;
-        }
+    fn publish(self: &Arc<Self>, mut state: MutexGuard<'_, State>, now: i64) {
+        let changed = state.tracker.advance(now);
         let State {
             tracker,
-            alerts,
-            alert_percents,
-            refill_alerts,
+            alerts: record,
+            rules,
             ..
         } = &mut *state;
-        let alerts = alerts.check(tracker.shown(), alert_percents, *refill_alerts);
+        let alerts = if changed {
+            record.check(tracker.shown(), rules, now)
+        } else {
+            Vec::new()
+        };
+        // 값이 그대로여도 방금 켰거나 지난번에 보내지 못했으면 보낼 것이 있다.
+        self.tell_phone(&mut state, &alerts, now);
         // 알림을 받은 쪽이 바로 상태를 읽을 수 있도록 잠금을 먼저 푼다.
         drop(state);
-        (self.on_event)(Event::Changed);
+        if changed {
+            (self.on_event)(Event::Changed);
+        }
         for alert in alerts {
             (self.on_event)(Event::Alert(alert));
         }
+    }
+
+    /// 앞으로 초기화될 한도는 그 시각에 맞춰 맡겨 두고, 맡기지 못한 채 초기화된 것은 바로 보낸다.
+    fn tell_phone(self: &Arc<Self>, state: &mut State, alerts: &[Alert], now: i64) {
+        let Some(topic) = state.phone.topic.clone() else {
+            return;
+        };
+        let missed = alerts.iter().any(|alert| match alert.kind {
+            AlertKind::Reset { at, .. } => at.is_none_or(|at| !state.alerts.is_scheduled(at)),
+            _ => false,
+        });
+        let waiting = state.phone.sending || now < state.phone.retry_at;
+        let upcoming = if waiting {
+            Vec::new()
+        } else {
+            state
+                .alerts
+                .to_schedule(state.tracker.shown(), &state.rules, now)
+        };
+        if !missed && upcoming.is_empty() {
+            return;
+        }
+
+        state.phone.sending |= !upcoming.is_empty();
+        let base = state.config.phone_base.clone();
+        let shared = Arc::clone(self);
+        thread::spawn(move || {
+            let send = |at| {
+                let result = phone::send(
+                    base.as_deref(),
+                    &topic,
+                    phone::RESET_TEXT,
+                    at,
+                    PHONE_TIMEOUT,
+                );
+                result
+                    .inspect_err(|error| eprintln!("휴대폰으로 알리지 못함: {error}"))
+                    .is_ok()
+            };
+            if missed {
+                send(None);
+            }
+            if upcoming.is_empty() {
+                return;
+            }
+            let mut retry_at = 0;
+            for (key, at) in upcoming {
+                if send(Some(at)) {
+                    shared.lock().alerts.scheduled(key, at);
+                } else {
+                    retry_at = now + PHONE_RETRY_SECS;
+                }
+            }
+            let mut state = shared.lock();
+            state.phone.sending = false;
+            state.phone.retry_at = retry_at;
+        });
     }
 }
 
@@ -291,6 +394,66 @@ mod tests {
             assert_eq!(reason(), Some(None));
             assert_eq!(connecting.join().unwrap(), Ok(()));
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reset_is_left_with_the_phone_server_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let reset = unix_now() + 7200;
+        let at = jiff::Timestamp::from_second(reset).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+            case "$1" in
+            auth) echo '{{"loggedIn":true,"authMethod":"claude.ai"}}';;
+            *) echo '{{"type":"assistant","usage_report":{{"rate_limits":{{"limits":[{{"kind":"session","group":"session","percent":84,"resets_at":"{at}","scope":null}}]}}}}}}';;
+            esac
+        "#
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = || ("200 OK", "{}".to_owned());
+        let (base, requests) = server(vec![ok(), ok(), ok()]);
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        config.phone_base = Some(base);
+
+        let mut settings = Settings::default();
+        let monitor = Monitor::start(config, &settings, |_| {}).unwrap();
+        wait_until("첫 조회", || {
+            monitor.snapshots().iter().any(|s| {
+                s.windows
+                    .first()
+                    .is_some_and(|w| w.used_percent == Some(84.0))
+            })
+        });
+        monitor.test_phone().unwrap();
+        assert!(requests.try_recv().is_err(), "켜지 않았는데 보냄");
+
+        settings.phone_alerts = true;
+        settings.phone_topic = Some("ai-test".into());
+        monitor.apply(&settings);
+        let wait = Duration::from_secs(10);
+        let request = requests.recv_timeout(wait).unwrap().to_lowercase();
+        assert!(request.starts_with("post /ai-test "), "{request}");
+        assert!(request.contains(&format!("\nat: {reset}")), "{request}");
+        assert!(
+            !request.contains("claude") && !request.contains("84"),
+            "{request}"
+        );
+        wait_until("맡긴 기록", || {
+            monitor.shared.lock().alerts.is_scheduled(reset)
+        });
+        thread::sleep(Duration::from_millis(1100));
+        monitor.refresh();
+        thread::sleep(Duration::from_millis(500));
+        assert!(requests.try_recv().is_err(), "같은 초기화를 두 번 맡김");
+
+        monitor.test_phone().unwrap();
+        assert!(requests.recv_timeout(wait).unwrap().contains("시험 알림"));
     }
 
     #[test]

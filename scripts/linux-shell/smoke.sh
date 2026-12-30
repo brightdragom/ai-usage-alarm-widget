@@ -9,7 +9,8 @@ export LC_ALL=C.UTF-8 AI_USAGE_WIDGET_DATA_DIR=$work/data WEBKIT_DISABLE_DMABUF_
 mkdir -p "$out" "$work/bin" "$AI_USAGE_WIDGET_DATA_DIR" "$HOME"
 pid=
 monitor=
-trap 'kill $pid $monitor 2>/dev/null || true; rm -rf "$work"' EXIT
+phone=
+trap 'kill $pid $monitor $phone 2>/dev/null || true; rm -rf "$work"' EXIT
 
 rm -f "${out:?}/failed.png" # 지난번에 실패한 그림
 fail() { echo "실패: $1" >&2; import -window root "$out/failed.png" || true; exit 1; }
@@ -20,7 +21,7 @@ geometry() { xdotool getwindowgeometry --shell "$(window "AI Usage Widget")"; }
 setting() { grep -q "$1" "$AI_USAGE_WIDGET_DATA_DIR/settings.json"; }
 stopped() { ! kill -0 "$1" 2>/dev/null; }
 
-soon=$(date -u -d '+80 minutes' +%Y-%m-%dT%H:%M:%SZ) later=$(date -u -d '+3 days' +%Y-%m-%dT%H:%M:%SZ)
+soon=$(date -u -d '+80 minutes' +%Y-%m-%dT%H:%M:%SZ) later=$(date -u -d '+20 hours' +%Y-%m-%dT%H:%M:%SZ)
 cat > "$work/bin/claude" <<CLI
 #!/bin/sh
 case "\$1" in
@@ -42,6 +43,18 @@ chmod +x "$work/bin/"*
 cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
 {"theme":"light","apiBudgets":{"openai-api":100},"programs":{"claude-code":"$work/bin/claude","codex":"$work/bin/codex"}}
 JSON
+
+# 휴대폰 알림 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
+export AI_USAGE_WIDGET_PHONE_URL=http://127.0.0.1:18080
+node -e '
+  require("http").createServer((request, response) => {
+    let body = "";
+    request.on("data", (part) => (body += part)).on("end", () => {
+      require("fs").appendFileSync(process.argv[1], `${request.method} ${request.url} ${request.headers.at ?? "now"} ${body}\n`);
+      response.end("{}");
+    });
+  }).listen(18080, "127.0.0.1");
+' "$work/phone" & phone=$!
 
 # 앱이 운영체제에 실제로 보낸 알림을 엿듣는다.
 dbus-monitor --session "interface='org.freedesktop.Notifications'" > "$work/notifications" 2>&1 & monitor=$!
@@ -74,17 +87,19 @@ wait_for 5 restored || fail "그래프를 펼쳐도 창이 돌아오지 않음"
 # 위젯 오른쪽 위에는 새로고침, 설정, 최소화 버튼이 26px 간격으로 있다.
 xdotool mousemove $((200 + 320 - 54)) $((150 + 20)) click 1
 wait_for 15 window "AI Usage Widget 설정" || fail "설정 창이 열리지 않음"
+# 도구 목록까지 스크롤하지 않고 누를 수 있게 창을 키운다.
+xdotool windowsize "$(window "AI Usage Widget 설정")" 460 900
 sleep 2
 import -window "$(window "AI Usage Widget 설정")" "$out/settings.png"
 
 # Codex를 맨 위로 올린다.
-xdotool mousemove 397 650 click 1
+xdotool mousemove 397 771 click 1
 ordered() { tr -d ' \n' < "$AI_USAGE_WIDGET_DATA_DIR/settings.json" | grep -q '"providerOrder":\["codex","claude-code"'; }
 wait_for 5 ordered || fail "순서가 바뀌지 않음 (settings.png에서 화살표의 위치가 바뀌었는지 확인)"
 sleep 1
 
 # 맨 위로 온 Codex의 "로그인"을 누른다. 가짜 CLI는 3초 뒤에 로그인되고, 그 뒤로 81%를 돌려준다.
-xdotool mousemove 46 584 click 1
+xdotool mousemove 46 705 click 1
 sleep 1.5
 import -window "$(window "AI Usage Widget 설정")" "$out/signing-in.png"
 wait_for 15 grep -q '"codex' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "로그인 버튼을 눌러도 Codex의 값이 나오지 않음 (settings.png에서 버튼의 위치가 바뀌었는지 확인)"
@@ -125,10 +140,11 @@ usage() { echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":$1,\"resets
 wait_for 3 grep -q '"threshold":95' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "statusline으로 보낸 96%가 앱에 반영되지 않음"
 # 한도를 다 쓴 뒤 다음 기간이 시작되면 알린다.
 usage 100 0 >/dev/null
-wait_for 3 grep -q '"exhausted":{"claude-code' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다 쓴 한도가 기록되지 않음"
+wait_for 3 grep -q '"claude-code/five_hour":{"used":100' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다 쓴 한도가 기록되지 않음"
 usage 2 18000 >/dev/null
-wait_for 3 grep -q '"exhausted":{}' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다시 채워진 한도가 기록에서 지워지지 않음"
-wait_for 3 grep -q '한도가 다시 채워졌습니다' "$work/notifications" || { cat "$work/notifications"; fail "회복 알림이 운영체제에 가지 않음"; }
+wait_for 3 grep -q '"claude-code/five_hour":{"used":2,' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "초기화된 한도가 새 기간으로 기록되지 않음"
+wait_for 3 grep -q '5시간 한도 · 사용 100% → 2%' "$work/notifications" || { cat "$work/notifications"; fail "초기화 알림이 운영체제에 가지 않음"; }
+grep -q '7일 한도가 하루 안에 초기화됩니다' "$work/notifications" || fail "7일 한도의 하루 전 알림이 운영체제에 가지 않음"
 grep -o 'string "Claude Code [^"]*"' "$work/notifications" | sort -u
 xdotool mousemove 50 $((HEIGHT - 35)) click 1
 wait_for 5 grep -q '"command": *"echo mine"' "$claude_settings" || fail "연결을 해제해도 원래 statusline으로 돌아오지 않음"
@@ -148,12 +164,15 @@ rss=$(ps -o rss= -p "$(family | paste -sd, | tr -d ' ')" | awk '{s+=$1} END {pri
 before=$(cpu); sleep 10; after=$(cpu)
 echo "메모리 합계 ${rss}MB, 유휴 CPU $(awk "BEGIN {printf \"%.1f\", ($after-$before)/10}")%"
 
+# 켜기 전에는 휴대폰 알림 서버로 아무것도 보내지 않는다. 다시 켤 때 휴대폰 알림도 켠다.
+[ ! -e "$work/phone" ] || { cat "$work/phone"; fail "켜지 않은 휴대폰 알림을 보냄"; }
+
 # 가로 배치. 도구 세 개가 한 줄에 놓이고, 오른쪽에 두었으면 왼쪽으로 펼쳐 화면 안에 남는다.
 kill "$pid"; wait_for 5 stopped "$pid" || fail "종료되지 않음"
 node -e '
   const fs = require("fs"), file = process.argv[1], settings = JSON.parse(fs.readFileSync(file));
   settings.position.x = 900;
-  fs.writeFileSync(file, JSON.stringify({ ...settings, layout: "horizontal" }));
+  fs.writeFileSync(file, JSON.stringify({ ...settings, layout: "horizontal", phoneAlerts: true }));
 ' "$AI_USAGE_WIDGET_DATA_DIR/settings.json"
 "$app" & pid=$!
 wide() { eval "$(geometry)"; [ "$WIDTH,$X,$Y" = 962,258,150 ]; }
@@ -162,4 +181,16 @@ sleep 2
 import -window root "$out/horizontal.png"
 setting '"x": *900' || fail "앱이 옮긴 자리를 사용자가 정한 자리로 저장함"
 echo "가로 배치 ${WIDTH}x$HEIGHT, 위치 $X,$Y"
+
+# 81%를 쓴 Codex의 초기화 시각에 맞춰 한 번만 맡긴다. 도구 이름과 사용률은 보내지 않는다.
+wait_for 10 test -s "$work/phone" || fail "휴대폰 알림을 맡기지 않음"
+sleep 2
+grep -qE "^POST /ai(-[a-z1-9]{4}){3} $(date -d "$soon" +%s) AI 사용 한도가 초기화됐습니다\$" "$work/phone" && [ "$(wc -l < "$work/phone")" = 1 ] ||
+  { cat "$work/phone"; fail "휴대폰 알림의 내용이나 횟수가 다름"; }
+
+# 휴대폰 알림을 켠 설정 화면.
+xdotool mousemove $((X + WIDTH - 54)) $((Y + 20)) click 1
+wait_for 15 window "AI Usage Widget 설정" || fail "가로 배치에서 설정 창이 열리지 않음"
+sleep 2
+import -window "$(window "AI Usage Widget 설정")" "$out/phone.png"
 echo "통과"

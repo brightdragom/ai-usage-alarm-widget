@@ -1,13 +1,14 @@
 import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
 import { Connect } from "../usage/Connect";
 import { useSource } from "../usage/context";
-import { type Connection, LAYOUTS, type Reason, type Settings, SIZES, THEMES } from "../usage/contract";
+import { type Connection, LAYOUTS, type Reason, RESET_ALERTS, type Settings, SIZES, THEMES } from "../usage/contract";
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
 import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 
 const SIZE_TEXT = { small: "작게", medium: "보통", large: "크게" };
 const LAYOUT_TEXT = { vertical: "세로", horizontal: "가로" };
 const THEME_TEXT = { system: "시스템 설정 따르기", light: "밝게", dark: "어둡게" };
+const RESET_TEXT = { off: "끄기", used_up: "다 쓴 한도만", high: "80% 넘게 쓴 한도도", all: "모두" };
 const INTERVALS = [1, 2, 5, 10, 30];
 const ALERTS = [50, 80, 90, 95];
 
@@ -55,13 +56,66 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
             ))}
           </span>
         </div>
-        <Check label="다 쓴 한도가 다시 채워지면 알림" checked={settings.refillAlerts} onChange={(refillAlerts) => set({ refillAlerts })} />
+        <Choice
+          label="초기화 알림"
+          value={settings.resetAlerts}
+          options={RESET_ALERTS.map((alerts) => [alerts, RESET_TEXT[alerts]])}
+          onChange={(resetAlerts) => set({ resetAlerts })}
+        />
+        <Check
+          label="7일 한도가 30% 넘게 남았으면 하루 전에 알림"
+          checked={settings.earlyResetAlerts}
+          onChange={(earlyResetAlerts) => set({ earlyResetAlerts })}
+        />
+        <Check
+          label="초기화를 휴대폰으로도 알림"
+          checked={settings.phoneAlerts}
+          disabled={settings.resetAlerts === "off"}
+          onChange={(phoneAlerts) => set({ phoneAlerts })}
+        />
+        <p>무료 알림 앱 ntfy의 서버를 거쳐 보냅니다. 도구 이름과 사용률은 보내지 않습니다.</p>
+        {settings.phoneAlerts && settings.resetAlerts !== "off" && settings.phoneTopic !== null && <PhoneSetup topic={settings.phoneTopic} />}
       </fieldset>
 
       <Tools settings={settings} set={set} />
       <Apis settings={settings} onChange={onChange} />
       <StatuslineConnection />
     </main>
+  );
+}
+
+function PhoneSetup({ topic }: { topic: string }) {
+  const source = useSource();
+  const [result, setResult] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const test = () => {
+    setSending(true);
+    setResult(undefined);
+    source
+      .testPhoneAlert()
+      .then(
+        () => setResult("보냈습니다. 휴대폰을 확인하세요."),
+        (reason: unknown) => setResult(`보내지 못했습니다. ${String(reason)}`),
+      )
+      .finally(() => setSending(false));
+  };
+  return (
+    <div className="phone">
+      <ol>
+        <li>휴대폰의 앱 스토어에서 ntfy를 찾아 설치합니다.</li>
+        <li>
+          앱에서 +를 누르고 채널 이름을 입력합니다.
+          <output aria-label="채널 이름">{topic}</output>
+        </li>
+        <li>
+          <button type="button" disabled={sending} onClick={test}>
+            시험 알림 보내기
+          </button>
+        </li>
+      </ol>
+      {result !== undefined && <p role="alert">{result}</p>}
+      <p>채널 이름을 아는 사람은 이 알림을 볼 수 있습니다. 알림을 꺼도 이미 예약한 것은 올 수 있습니다.</p>
+    </div>
   );
 }
 

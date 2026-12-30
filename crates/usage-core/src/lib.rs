@@ -14,6 +14,7 @@ mod history;
 mod locate;
 mod monitor;
 mod number;
+mod phone;
 mod placement;
 mod process;
 mod provider;
@@ -35,7 +36,7 @@ pub use monitor::{Event, Monitor};
 pub use placement::{Area, Position, Screen, WindowSize, beside, describe, place};
 pub use provider::{Provider, antigravity, claude_code, codex, spend};
 pub use secret::ApiKey;
-pub use settings::{Layout, Settings, Theme, WidgetSize};
+pub use settings::{Layout, ResetAlerts, Settings, Theme, WidgetSize};
 pub use snapshot::{
     Credits, Period, Reason, SchemaVersion, Source, Status, Unit, UsageSnapshot, UsageWindow,
 };

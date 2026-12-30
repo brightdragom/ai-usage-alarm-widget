@@ -168,7 +168,24 @@ Window 'backdrop' 30 | Out-Null
 
 New-Item -ItemType Directory -Force "$work\bin" | Out-Null
 $soon = [DateTimeOffset]::UtcNow.AddMinutes(80)
-$later = [DateTimeOffset]::UtcNow.AddDays(3)
+$later = [DateTimeOffset]::UtcNow.AddHours(20)
+# 휴대폰 알림 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
+$env:AI_USAGE_WIDGET_PHONE_URL = 'http://127.0.0.1:18080'
+$phoneLog = "$work\phone.txt"
+New-Item -ItemType File -Force $phoneLog | Out-Null
+$phoneServer = Start-Job -ArgumentList $phoneLog {
+    param($log)
+    $listener = [Net.HttpListener]::new()
+    $listener.Prefixes.Add('http://127.0.0.1:18080/')
+    $listener.Start()
+    while ($true) {
+        $context = $listener.GetContext()
+        $body = [IO.StreamReader]::new($context.Request.InputStream, [Text.Encoding]::UTF8).ReadToEnd()
+        # Add-Content는 읽는 쪽과 겹치면 실패할 수 있다.
+        [IO.File]::AppendAllText($log, "$($context.Request.Url.AbsolutePath) $($context.Request.Headers['At'] ?? 'now') $body`n")
+        $context.Response.Close()
+    }
+}
 # 공식 설치 폴더에 두고 경로를 지정하지 않아 자동으로 찾는지 본다. npm으로 설치한 CLI처럼 .cmd 래퍼가 node를 부르게 한다.
 $folders = @{ claude = "$env:USERPROFILE\.local\bin"; codex = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin" }
 $folders.GetEnumerator() | ForEach-Object {
@@ -340,6 +357,27 @@ Check '도구의 순서를 바꾸면 위젯에 바로 반영' {
     Press $settingsTitle 'Claude Code 위로'
     Wait-For 5 '되돌림' { (& $first) -eq 'claude-code' } | Out-Null
 }
+Check '휴대폰 알림을 켜면 초기화 시각에 맞춰 맡기고, 시험 알림을 보냄' {
+    $sent = { @(Get-Content $phoneLog -Encoding utf8) }
+    if (& $sent) { throw '켜지 않았는데 보냄' }
+    $box = '초기화를 휴대폰으로도 알림'
+    Switch-Box $settingsTitle $box
+    Wait-For 15 '예약' { & $sent } | Out-Null
+    $topic = (Settings).phoneTopic
+    if ($topic -notmatch '^ai(-[a-z1-9]{4}){3}$') { throw "채널 이름이 다름: $topic" }
+    Wait-Text $settingsTitle $topic 5
+    # 도구 이름과 사용률은 보내지 않는다.
+    $expected = "/$topic $($soon.ToUnixTimeSeconds()) AI 사용 한도가 초기화됐습니다"
+    $first = @(& $sent)[0]
+    if ($first -ne $expected) { throw "보낸 내용이 다름: $first" }
+    Capture 'phone' | ForEach-Object Dispose
+    Press $settingsTitle '시험 알림 보내기'
+    Wait-Text $settingsTitle '보냈습니다' 15
+    $last = @(& $sent)[-1]
+    if ($last -notmatch "^/$topic now 시험 알림입니다") { throw "시험 알림이 다름: $last" }
+    Switch-Box $settingsTitle $box
+    Wait-For 5 '끄기 저장' { -not (Settings).phoneAlerts } | Out-Null
+}
 Check 'API 키를 자격 증명 관리자에만 저장하고 지움' {
     $key = 'not-a-real-key-2f9c'
     (Element $settingsTitle 'OpenAI API Admin 키' 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($key)
@@ -387,7 +425,7 @@ Check 'Claude Code statusline 연결과 해제' {
     Wait-For 5 'usage-bridge 사본 삭제' { -not (Test-Path "$data\usage-bridge.exe") } | Out-Null
     $command
 }
-Check '사용률과 한도 회복 알림이 Windows 알림 센터에 도착' {
+Check '사용률, 초기화, 7일 한도 하루 전 알림이 Windows 알림 센터에 도착' {
     # 알림 목록은 Windows PowerShell에서만 바로 읽을 수 있다.
     $read = {
         powershell -NoProfile -Command @'
@@ -396,7 +434,7 @@ Check '사용률과 한도 회복 알림이 Windows 알림 센터에 도착' {
 [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.ai-usage-widget.desktop') | ForEach-Object { $_.Content.InnerText }
 '@ 2>&1 | Out-String
     }
-    try { Wait-For 10 '알림 두 가지' { $toasts = & $read; $toasts -match 'Claude Code 사용률' -and $toasts -match 'Claude Code 한도가 다시 채워졌습니다' } | Out-Null }
+    try { Wait-For 10 '알림 세 가지' { $toasts = & $read; $toasts -match 'Claude Code 사용률' -and $toasts -match '5시간 한도 · 사용 100% → 3%' -and $toasts -match 'Claude Code 7일 한도가 하루 안에 초기화됩니다' } | Out-Null }
     catch { throw "$($_.Exception.Message): $((& $read) -replace '\s+', ' ')" }
 }
 Check '닫으면 숨고, 다시 실행하면 나타남' {
@@ -611,6 +649,7 @@ Check '제거' {
     Wait-For 20 '설치 폴더 삭제' { -not (Test-Path $app) } | Out-Null
 }
 
+Stop-Job $phoneServer
 $table = @('| 결과 | 항목 | 내용 |', '|---|---|---|') + ($results | ForEach-Object { "| $($_.결과) | $($_.항목) | $($_.내용) |" })
 $table | Set-Content "$Out\result.md"
 if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content $env:GITHUB_STEP_SUMMARY }

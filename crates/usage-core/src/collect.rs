@@ -18,6 +18,8 @@ use crate::snapshot::{Reason, Source, UsageSnapshot};
 /// `src-tauri/tauri.conf.json`의 identifier와 같아야 한다.
 const APP_ID: &str = "dev.ai-usage-widget.desktop";
 const DATA_DIR_ENV: &str = "AI_USAGE_WIDGET_DATA_DIR";
+/// 앱 시험에서 휴대폰 알림을 외부로 보내지 않고 받아 보기 위한 주소.
+const PHONE_BASE_ENV: &str = "AI_USAGE_WIDGET_PHONE_URL";
 const CLIENT_NAME: &str = "ai-usage-widget";
 
 /// 스냅샷과 이력을 두는 폴더. 앱과 `usage-bridge`가 함께 쓴다.
@@ -45,6 +47,7 @@ pub struct Config {
     pub(crate) api_key: fn(Provider) -> Option<ApiKey>,
     pub(crate) api_base: Option<String>,
     pub(crate) installer_url: Option<String>,
+    pub(crate) phone_base: Option<String>,
     pub(crate) locator: Locator,
 }
 
@@ -62,6 +65,7 @@ impl Config {
             api_key: secret::read,
             api_base: None,
             installer_url: None,
+            phone_base: env::var(PHONE_BASE_ENV).ok(),
             locator: Locator::from_env(),
         })
     }
@@ -330,6 +334,7 @@ mod tests {
                 api_key: |_| None,
                 api_base: None,
                 installer_url: None,
+                phone_base: None,
                 locator: Locator::only(dir.path()),
             };
             Self { dir, config }

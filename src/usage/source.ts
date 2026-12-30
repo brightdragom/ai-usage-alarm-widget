@@ -19,6 +19,8 @@ export interface Source {
   setAutostart: (enabled: boolean) => Promise<boolean>;
   connection: () => Promise<Connection>;
   setConnected: (connected: boolean) => Promise<Connection>;
+  /** 휴대폰에 시험 알림을 보낸다. */
+  testPhoneAlert: () => Promise<void>;
   openSettings: () => Promise<void>;
   /** 앱의 버전. */
   version: () => Promise<string>;

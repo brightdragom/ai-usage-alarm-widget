@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 dirs.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 process-wrap.workspace = true
 rusqlite.workspace = true

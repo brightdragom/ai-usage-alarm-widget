@@ -22,6 +22,7 @@ export const tauriSource: Source = {
   setAutostart: (enabled) => invoke("set_autostart", { enabled }),
   connection: () => invoke("get_connection"),
   setConnected: (connected) => invoke("set_connected", { connected }),
+  testPhoneAlert: () => invoke("test_phone_alert"),
   openSettings: () => invoke("open_settings"),
   version: () => invoke("get_version"),
   fitWidget: (width, height) => invoke("fit_widget", { width, height }),
