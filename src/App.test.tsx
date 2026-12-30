@@ -34,7 +34,7 @@ function show(snapshots: UsageSnapshot[], settings: Partial<Settings> = {}, over
 }
 
 test.each(devCases)("%s: 세 크기로 그린다", async (_name, snapshot) => {
-  const expected = /^(Claude Code|ChatGPT · Codex|Antigravity|OpenAI API|Claude API)$/;
+  const expected = /^(Claude Code|ChatGPT · Codex|Antigravity\(Gemini\)|OpenAI API|Claude API)$/;
   for (const size of ["small", "medium", "large"] as const) {
     show([snapshot], { size });
     // oxlint-disable-next-line no-await-in-loop -- 화면을 하나씩 확인한다
@@ -186,7 +186,7 @@ test("연결한 도구가 없으면 설정을 열지 않고 위젯에서 바로 
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
   fireEvent.click(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }));
   expect(connectTool.mock.calls).toEqual([["claude-code"], ["codex"]]);
-  expect(screen.getByRole("button", { name: "Antigravity 설치하고 로그인" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Antigravity(Gemini) 설치하고 로그인" })).toBeTruthy();
 });
 
 test("다른 도구가 먼저 연결돼도, 연결하는 중이거나 실패한 도구는 위젯에 남는다", async () => {
@@ -247,7 +247,7 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(install.textContent).toBe("설치하고 로그인");
   expect(screen.getByText(/Anthropic의 공식 프로그램을 내려받아/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }).textContent).toBe("로그인");
-  expect(screen.queryByRole("button", { name: /^Antigravity (?!위로|아래로)/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Antigravity\(Gemini\) (?!위로|아래로)/ })).toBeNull();
 
   fireEvent.click(install);
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
@@ -360,14 +360,14 @@ test("도구의 순서를 바꾼다", async () => {
   const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
   show([], { providerOrder: ["antigravity"] }, { updateSettings }, "settings");
   await screen.findByText("도구");
-  expect(orderedTools()).toEqual(["Antigravity", "Claude Code", "ChatGPT · Codex"]);
-  expect(buttonNamed("Antigravity 위로").disabled).toBe(true);
+  expect(orderedTools()).toEqual(["Antigravity(Gemini)", "Claude Code", "ChatGPT · Codex"]);
+  expect(buttonNamed("Antigravity(Gemini) 위로").disabled).toBe(true);
   expect(buttonNamed("ChatGPT · Codex 아래로").disabled).toBe(true);
 
-  fireEvent.click(buttonNamed("Antigravity 아래로"));
+  fireEvent.click(buttonNamed("Antigravity(Gemini) 아래로"));
   expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, providerOrder: ["claude-code", "antigravity", "codex"] });
-  expect(orderedTools()).toEqual(["Claude Code", "Antigravity", "ChatGPT · Codex"]);
-  await waitFor(() => expect(document.activeElement).toBe(buttonNamed("Antigravity 아래로")));
+  expect(orderedTools()).toEqual(["Claude Code", "Antigravity(Gemini)", "ChatGPT · Codex"]);
+  await waitFor(() => expect(document.activeElement).toBe(buttonNamed("Antigravity(Gemini) 아래로")));
 });
 
 const advanced = async () => (await screen.findByText("고급")).closest("details") as HTMLDetailsElement;

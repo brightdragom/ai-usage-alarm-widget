@@ -9,7 +9,7 @@
 | Claude Code | `claude -p /usage`의 `usage_report` | 폴링 | 5시간, 7일, 모델별 사용률, 리셋, 추가 사용 크레딧 | **실제 값으로 확인** |
 | Claude Code | `statusLine` stdin의 `rate_limits` | 푸시, 보조 | 5시간, 7일 사용률과 리셋 | 문서로 확인. 데스크톱 앱에서는 실행되지 않음 |
 | Codex (ChatGPT 플랜) | `codex app-server`의 `account/rateLimits/read` | 폴링 | 기간별 사용률, 리셋, 크레딧 잔액 | 로그아웃 응답은 실제로, 나머지는 스키마로 확인 |
-| Antigravity (Gemini) | `agy usage --json` | 폴링 | 모델군별 남은 비율, 리셋 | 실제 출력으로 구조 확인. 주간 한도 하나만 나온 계정이고, 화면의 값과는 아직 대조하지 못함 |
+| Antigravity (Gemini) | `agy usage --json` | 폴링 | 모델군별 남은 비율, 리셋 | 실제 출력으로 구조 확인. 주간 한도 하나만 나온 계정이고, 다 쓴 상태의 사용률과 리셋 시각은 명령의 글자 출력과 일치. 리셋된 뒤의 값은 아직 못 봄 |
 | Antigravity (Gemini) | `statusLine` stdin의 `quota` | 푸시, 보조 | 위와 같음 | 문서로 확인 |
 | OpenAI API | `GET /v1/organization/costs` (Admin 키) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
 | Claude API | `GET /v1/organizations/analytics/cost` (Admin 키, 베타) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
@@ -120,6 +120,9 @@ Windows의 `WindowsApps\Claude.exe`는 데스크톱 앱을 여는 별칭이므�
   - 한도를 다 쓰면 `remaining_fraction`이 빠지지 않고 정수 `0`으로 온다. `disabled`는 없었다.
   - 이메일과 플랜 이름은 없다. `conversation_id` 필드가 있지만 비어 있었다. 값이 있어도 읽거나 남기지 않는다.
   - 두 모델군, 5시간 한도, `disabled`는 CodexBar의 테스트 예시를 따른 것이고 실제 출력에서는 아직 보지 못했다.
+- 리셋 시각만 뒤로 밀리고 남은 비율은 그대로였다는 사용자 신고가 여럿 있다 (2026-12-30에 확인. [예 1](https://discuss.ai.google.dev/t/bug-quota-reset-timer-jumped-to-7-days-without-resetting-usage-stuck-on-5-day-lockout/203159),
+  [예 2](https://discuss.ai.google.dev/t/bug-weekly-limit-not-reset-after-official-quota-reset-and-refresh-timer-was-pushed-back/203635)). Google의 설명은 찾지 못했고 실제 출력으로 보지도 못했다.
+  `reset_time`이 바뀐 것만으로 초기화됐다고 판단하지 않는다. 같은 계정을 네 시간에 걸쳐 조회했을 때는 바뀌지 않았다.
 - 조회 중에 브라우저 로그인 창이 열릴 수 있다는 보고가 있다. 조회할 때는 stdin을 닫고 실행하며, 로그인은 사용자가 버튼을 눌렀을 때만 시작한다.
 
 금지: OAuth 토큰으로 `cloudcode-pa` 계열 엔드포인트를 직접 호출하는 방식.

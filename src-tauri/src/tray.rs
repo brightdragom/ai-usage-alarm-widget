@@ -108,7 +108,7 @@ pub fn provider_name(id: &str) -> &str {
     match id {
         "claude-code" => "Claude Code",
         "codex" => "ChatGPT · Codex",
-        "antigravity" => "Antigravity",
+        "antigravity" => "Antigravity(Gemini)",
         "openai-api" => "OpenAI API",
         "claude-api" => "Claude API",
         other => other,
@@ -123,7 +123,13 @@ pub fn label(window: &UsageWindow) -> String {
         None => "지출 한도".to_owned(),
     };
     match &window.group {
-        Some(group) => format!("{group} {period}"),
+        // "Models"를 빼야 위젯에서 기간이 잘리지 않는다. `format.ts`의 `windowLabel`과 같아야 한다.
+        Some(group) => {
+            let short = group
+                .strip_suffix(" Models")
+                .or_else(|| group.strip_suffix(" models"));
+            format!("{} {period}", short.unwrap_or(group))
+        }
         None => period,
     }
 }
@@ -192,6 +198,10 @@ mod tests {
         assert_eq!(
             line("claude-code/source-idle"),
             "Claude Code  5시간 24% · 7일 41% · 오래된 값"
+        );
+        assert_eq!(
+            line("antigravity/cli-weekly-exhausted"),
+            "Antigravity(Gemini)  Gemini 7일 100%"
         );
         assert_eq!(line("openai-api/over-budget"), "OpenAI API  월 예산 108%");
         assert_eq!(

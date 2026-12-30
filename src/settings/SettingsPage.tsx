@@ -1,7 +1,7 @@
 import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
 import { Connect } from "../usage/Connect";
 import { useSource } from "../usage/context";
-import { type Connection, LAYOUTS, PHONE_APPS, type Reason, RESET_ALERTS, type Settings, SIZES, THEMES } from "../usage/contract";
+import { type Connection, LAYOUTS, PHONE_APPS, POLL_MINUTES, type Reason, RESET_ALERTS, type Settings, SIZES, THEMES } from "../usage/contract";
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
 import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 import { PhoneSetup } from "./Phone";
@@ -11,7 +11,6 @@ const LAYOUT_TEXT = { vertical: "세로", horizontal: "가로" };
 const THEME_TEXT = { system: "시스템 설정 따르기", light: "밝게", dark: "어둡게" };
 const RESET_TEXT = { off: "끄기", used_up: "다 쓴 한도만", high: "80% 넘게 쓴 한도도", all: "모두" };
 const PHONE_TEXT = { telegram: "텔레그램", ntfy: "ntfy" };
-const INTERVALS = [1, 2, 5, 10, 30];
 const ALERTS = [50, 80, 90, 95];
 
 const toggle = <T,>(list: T[], item: T, on: boolean) => (on ? [...list, item] : list.filter((other) => other !== item));
@@ -42,7 +41,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
         <Choice
           label="조회 간격"
           value={String(settings.pollIntervalSecs / 60)}
-          options={INTERVALS.map((minutes) => [String(minutes), `${minutes}분`])}
+          options={POLL_MINUTES.map((minutes) => [String(minutes), `${minutes}분`])}
           onChange={(minutes) => set({ pollIntervalSecs: Number(minutes) * 60 })}
         />
         <p>사용률이 오르는 동안에는 더 자주 조회합니다.</p>
