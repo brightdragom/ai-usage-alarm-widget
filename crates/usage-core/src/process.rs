@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,9 @@ const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const EXIT_POLL: Duration = Duration::from_millis(10);
 /// 몇 분씩 걸리는 설치와 로그인을 기다리는 간격.
 pub(crate) const WAIT_POLL: Duration = Duration::from_millis(100);
+/// 프로그램은 한 번에 하나씩 시작한다. macOS에서 동시에 시작하면 한쪽의 출력 파이프를 다른 쪽이 물려받아,
+/// 이미 끝난 도구를 다른 도구가 끝날 때까지 기다리다 시간 초과로 처리하기도 한다.
+static STARTING: Mutex<()> = Mutex::new(());
 /// 콘솔 프로그램을 실행할 때 창이 깜빡이지 않게 한다.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -95,7 +99,10 @@ impl Process {
         }
         command.wrap(KillOnDrop);
 
-        let mut child = command.spawn()?;
+        let mut child = {
+            let _one_at_a_time = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+            command.spawn()?
+        };
         let stdout = child.stdout().take().ok_or(ProcessError::Io)?;
         let stderr = child.stderr().take().ok_or(ProcessError::Io)?;
         Ok(Self {
@@ -218,8 +225,9 @@ fn collect(
 mod tests {
     use super::*;
     use std::fs;
+    use std::sync::Barrier;
 
-    fn sh(script: &str, timeout: Duration) -> Result<Output, ProcessError> {
+    fn start(script: &str, timeout: Duration) -> Result<Process, ProcessError> {
         let path = std::env::var_os("PATH").unwrap();
         let dir = std::env::temp_dir();
         let cleanup = Cleanup::Descendants;
@@ -232,8 +240,11 @@ mod tests {
             |command| {
                 command.args(["-c", script]);
             },
-        )?
-        .finish()
+        )
+    }
+
+    fn sh(script: &str, timeout: Duration) -> Result<Output, ProcessError> {
+        start(script, timeout)?.finish()
     }
 
     #[test]
@@ -267,5 +278,25 @@ mod tests {
         assert_eq!(error, ProcessError::TimedOut);
         thread::sleep(Duration::from_millis(1300));
         assert!(!fs::exists(&marker).unwrap());
+    }
+
+    /// 파이프를 물려받는 일은 같은 순간에 시작한 약 50번 중 한 번꼴이라 여러 번 되풀이한다.
+    #[test]
+    fn tools_started_together_do_not_wait_for_each_other() {
+        for round in 0..300 {
+            let together = Barrier::new(2);
+            thread::scope(|scope| {
+                let slow = scope.spawn(|| {
+                    together.wait();
+                    start("exec sleep 30", Duration::from_secs(30))
+                });
+                together.wait();
+                let quick = start("exit 0", Duration::from_secs(5));
+                let slow = slow.join().unwrap().unwrap();
+                let finished = quick.unwrap().finish();
+                assert!(finished.is_ok(), "{round}번째: {finished:?}");
+                drop(slow);
+            });
+        }
     }
 }

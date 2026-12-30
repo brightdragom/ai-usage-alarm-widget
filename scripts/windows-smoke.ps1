@@ -334,6 +334,8 @@ function Test-Transparency($name) {
     if ($opaque) { throw "비치지 않는 모서리: $($opaque -join ', ')" }
     if ($inside.G -lt 215 -or $inside.G -gt 250) { throw "바탕이 반투명이 아님: $inside" }
 }
+# Windows는 창을 열 때마다 조금씩 오른쪽 아래에 놓는다. 위젯의 모서리와 겹치지 않게 설정 창을 왼쪽 끝으로 옮긴다.
+function Move-SettingsAside { [Win]::SetWindowPos((Window $settingsTitle), [IntPtr]::Zero, 0, 0, 0, 0, 0x15) | Out-Null }
 Check '투명 배경' { Test-Transparency 'widget' }
 Check '마우스로 끌어 옮기고 위치 저장' {
     $window = Window $widgetTitle
@@ -359,6 +361,7 @@ Check '설정 창' {
     if ((Text $settingsTitle) -match 'Claude Code에 연결') { throw '고급 항목이 접혀 있지 않음' }
     $version = (Get-Item $app).VersionInfo.ProductVersion
     Wait-Text $settingsTitle "버전 $([regex]::Escape($version))"
+    Move-SettingsAside
     Start-Sleep 1
     Test-Transparency 'settings'
 }
@@ -537,8 +540,7 @@ Check '이전 버전을 제거하고 설치해도 자동 시작이 유지됨' {
 Check '크기가 여러 번 바뀐 뒤의 모서리' {
     foreach ($size in '크게', '작게', '보통') {
         if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
-        # Windows는 창을 열 때마다 조금씩 오른쪽 아래에 놓는다. 위젯의 모서리를 덮지 않게 왼쪽 끝으로 옮긴다.
-        [Win]::SetWindowPos((Window $settingsTitle), [IntPtr]::Zero, 0, 0, 0, 0, 0x15) | Out-Null
+        Move-SettingsAside
         $choice = Element $settingsTitle '크기' 'ComboBox'
         $choice.SetFocus()
         [Windows.Forms.SendKeys]::SendWait($size.Substring(0, 1))

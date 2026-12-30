@@ -438,6 +438,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let ok = || ("200 OK", "{}".to_owned());
         let (base, requests) = server(vec![ok(), ok(), ok()]);
+        let host = base.replace("http://", "");
         let mut config = Config::from_env().unwrap();
         config.data_dir = dir.path().join("data");
         config.locator = Locator::only(dir.path());
@@ -463,8 +464,10 @@ mod tests {
         let request = requests.recv_timeout(wait).unwrap().to_lowercase();
         assert!(request.starts_with("post /ai-test "), "{request}");
         assert!(request.contains(&format!("\nat: {reset}")), "{request}");
+        // 시험용 서버의 포트와 초기화 시각에는 우연히 84가 들어갈 수 있다.
+        let rest = request.replace(&host, "").replace(&reset.to_string(), "");
         assert!(
-            !request.contains("claude") && !request.contains("84"),
+            !rest.contains("claude") && !rest.contains("84"),
             "{request}"
         );
         wait_until("맡긴 기록", || {

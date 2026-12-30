@@ -437,18 +437,23 @@ mod tests {
     #[test]
     fn a_hanging_tool_does_not_hold_back_the_others() {
         let mut bench = Bench::new();
-        bench.config.timeout = Duration::from_millis(500);
         bench.install("codex", "sleep 30");
         bench.install(
             "agy",
             "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
         );
+        // macOS는 새 스크립트를 처음 실행할 때 검사하느라 몇 초씩 늦게 시작하기도 한다. 짧은 제한 시간에 걸리지 않게 미리 실행한다.
+        assert_eq!(
+            bench.reason(Provider::Antigravity),
+            Some(Reason::NotSignedIn)
+        );
+        bench.config.timeout = Duration::from_secs(2);
         let started = std::time::Instant::now();
         let reasons: Vec<_> = collect_all(&bench.config)
             .into_iter()
             .map(|s| s.reason)
             .collect();
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(
             reasons,
             [

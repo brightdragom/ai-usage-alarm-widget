@@ -9,7 +9,7 @@
 | Claude Code | `claude -p /usage`의 `usage_report` | 폴링 | 5시간, 7일, 모델별 사용률, 리셋, 추가 사용 크레딧 | **실제 값으로 확인** |
 | Claude Code | `statusLine` stdin의 `rate_limits` | 푸시, 보조 | 5시간, 7일 사용률과 리셋 | 문서로 확인. 데스크톱 앱에서는 실행되지 않음 |
 | Codex (ChatGPT 플랜) | `codex app-server`의 `account/rateLimits/read` | 폴링 | 기간별 사용률, 리셋, 크레딧 잔액 | 로그아웃 응답은 실제로, 나머지는 스키마로 확인 |
-| Antigravity (Gemini) | `agy usage --json` | 폴링 | 모델군별 남은 비율, 리셋 | 로그아웃 출력은 실제로 확인. **로그인한 출력은 미확인** |
+| Antigravity (Gemini) | `agy usage --json` | 폴링 | 모델군별 남은 비율, 리셋 | 실제 출력으로 구조 확인. 주간 한도 하나만 나온 계정이고, 화면의 값과는 아직 대조하지 못함 |
 | Antigravity (Gemini) | `statusLine` stdin의 `quota` | 푸시, 보조 | 위와 같음 | 문서로 확인 |
 | OpenAI API | `GET /v1/organization/costs` (Admin 키) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
 | Claude API | `GET /v1/organizations/analytics/cost` (Admin 키, 베타) | 폴링 | 이번 달 지출액. 잔액은 없음 | 문서로 확인. 실제 서버의 키 거절(401)까지 확인 |
@@ -115,7 +115,11 @@ Windows의 `WindowsApps\Claude.exe`는 데스크톱 앱을 여는 별칭이므�
 - 같은 stdin에 `email`이 들어온다. 저장하기 전에 버린다.
 - `agy usage --json`은 v1.5.22 이상이 필요하고, Gemini API 키 로그인에서는 쓸 수 없다. 공식 폴링 간격 안내가 없으니 5분보다 자주 부르지 않는다.
 - 로그아웃 상태면 stdout은 비어 있고, stderr에 "Please sign in to view account usage"가 나오며 종료 코드는 1이다 (1.6.4에서 확인).
-- 로그인한 출력의 구조는 CodexBar의 테스트 예시를 따랐다. 실제 출력을 얻으면 개인정보를 지워 `captured` 픽스처로 바꾼다.
+- 로그인한 계정 하나의 실제 출력을 확인했다 (2026-12-30, 1.6.6, macOS). 5초쯤 걸리고 stderr는 비어 있으며 종료 코드는 0이다.
+  - 한도는 `command.data.groups[].buckets[]`에 있다. 이 계정은 "Gemini Models" 묶음의 `gemini-weekly` 하나뿐이었다. 5시간 한도와 다른 모델군이 항상 있다고 가정하지 않는다.
+  - 한도를 다 쓰면 `remaining_fraction`이 빠지지 않고 정수 `0`으로 온다. `disabled`는 없었다.
+  - 이메일과 플랜 이름은 없다. `conversation_id` 필드가 있지만 비어 있었다. 값이 있어도 읽거나 남기지 않는다.
+  - 두 모델군, 5시간 한도, `disabled`는 CodexBar의 테스트 예시를 따른 것이고 실제 출력에서는 아직 보지 못했다.
 - 조회 중에 브라우저 로그인 창이 열릴 수 있다는 보고가 있다. 조회할 때는 stdin을 닫고 실행하며, 로그인은 사용자가 버튼을 눌렀을 때만 시작한다.
 
 금지: OAuth 토큰으로 `cloudcode-pa` 계열 엔드포인트를 직접 호출하는 방식.

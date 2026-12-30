@@ -1,5 +1,5 @@
 {
-  "description": "두 모델군의 주간, 5시간 한도. 구조는 CodexBar(MIT)의 테스트 예시를 따랐고 로그인한 실제 출력으로는 아직 확인하지 않았다",
+  "description": "두 모델군의 주간, 5시간 한도. 구조는 CodexBar(MIT)의 테스트 예시를 따랐다. 실제 출력에서는 주간 한도 하나만 봤고 두 모델군, 5시간 한도, disabled는 아직 보지 못했다",
   "provenance": "docs-derived",
   "now": 1782763682,
   "observedAt": 1782763652,
