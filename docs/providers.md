@@ -50,7 +50,7 @@ Claude 데스크톱 앱의 로그인은 CLI와 이어진다는 문서가 없어 
 **설치와 로그인** (2026-12-28 확인)
 - 업데이트도 같은 설치 스크립트로 한다. 두 도구의 스크립트는 언제나 최신 버전을 내려받는다. Codex의 스크립트는 npm이나 Homebrew(Windows는 npm, bun)로 설치한 것을 발견하면 지울지 묻고, 묻지 않게 실행하면 그대로 둔다.
   그래서 `PATH` 순서에 따라 예전 버전을 먼저 찾을 수 있다. 2026-12-30에 macOS용과 Windows용 스크립트를 읽어 확인했고, 예전 버전 위에 실제로 돌려 보지는 않았다.
-- 설치 스크립트의 주소는 `connect.rs`의 `installer`에만 둔다. 두 도구를 실제로 설치해 앱이 바로 찾는 것을 확인했다 (Linux와 macOS는 임시 `HOME`, Windows Server 2025는 화면의 버튼으로). CI가 매번 다시 확인한다.
+- 설치 스크립트의 주소는 `connect.rs`의 `installer`에만 둔다. 두 도구를 실제로 설치해 앱이 바로 찾는 것을 확인했다 (Linux와 macOS는 임시 `HOME`, Windows Server 2025는 화면의 버튼으로). 새 버전을 내보낼 때 CI가 다시 확인한다.
 - 로그인 명령은 `claude auth login`, `codex login`이다. 둘 다 터미널 없이 실행해도 브라우저를 열고 기다린다.
 - 로그인 명령의 출력에는 로그인 주소가 있다. 읽거나 남기지 않는다.
 - [Anthropic 정책](https://code.claude.com/docs/en/legal-and-compliance)은 최종 사용자가 수정하지 않은 Claude Code에 자기 구독으로 로그인하는 것을 허용한다. 다만 제품에 Claude Code를 미리 설치하거나 실행하려면

@@ -75,6 +75,8 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 
 ## CI
 
+- 자동으로 돌지 않는다. 비공개 저장소의 무료 제공량은 한 달 $12이고 매달 1일 00:00 UTC에 다시 채워진다. 세 OS를 한 번 돌리면 약 $0.38이고, 그중 macOS가 약 $0.25다(분당 Linux $0.006, Windows $0.010, macOS $0.062. 2026-12-30 확인).
+  작업이 단계 없이 몇 초 만에 실패하면 코드보다 이 한도를 먼저 의심한다. 이유는 `gh run view 실행번호`에 나온다.
 - Tauri 앱은 대상 OS에서 빌드한다. GitHub Actions의 windows와 macos 러너를 쓴다.
 - Windows에서는 빌드한 설치 파일을 `scripts/windows-smoke.ps1`로 설치하고 실행해 본다. 스크린샷은 `windows-smoke` 아티팩트에 있다. 사용자 설정과 레지스트리를 바꾸므로 CI에서만 실행된다.
 - macOS에서는 `scripts/macos-smoke.sh`가 설명서의 터미널 명령으로 설치하고, 위젯이 뜨는지와 도구를 조회하는지만 본다. 설정 창과 메뉴 막대는 누르지 않는다. 스크린샷은 `macos-smoke` 아티팩트에 있다.
@@ -86,7 +88,8 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 
 사용자는 GitHub Releases의 최신 페이지에서 설치 파일을 받는다. 공개 범위는 저장소를 따른다. 사용자의 허락을 받고 올린다.
 
-1. `Cargo.toml`의 버전을 올려 푸시하고, CI의 Windows 시험까지 통과한 실행의 번호를 확인한다.
+1. `Cargo.toml`의 버전을 올려 병합한 뒤, 사용자에게 묻고 `gh workflow run ci.yml --ref main`을 한 번 실행한다. Windows 시험까지 통과한 실행의 번호를 확인한다.
+   지난번에 내보낸 뒤의 변경이 Windows에서 처음 시험되는 자리다. 실패하면 고쳐서 다시 병합하고 실행한다. 통과하기 전에는 내보내지 않는다.
 2. `gh run download 실행번호`로 그 실행의 설치 파일을 받는다. 새로 빌드하지 않는다. 시험한 파일과 같아야 한다.
 3. 이름을 `AI-Usage-Widget-Windows.exe`, `AI-Usage-Widget-macOS.dmg`로 바꾼다. 문서와 사용자가 이 이름으로 찾는다.
 4. `gh release create v버전 파일들 --target 시험한커밋 --notes-file 설명 --latest`로 올린다. 설명은 앞 버전의 틀(받기, 설치하기, 바뀐 점)을 따르고, 받기 표의 링크를 새 버전으로 바꾼다.
