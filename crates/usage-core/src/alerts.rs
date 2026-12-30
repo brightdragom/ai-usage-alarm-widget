@@ -381,6 +381,7 @@ pub(crate) fn same_period(a: Option<i64>, b: Option<i64>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schedule::DEFAULT_INTERVAL_SECS;
     use crate::snapshot::{Reason, Source};
 
     const T: i64 = 1_738_420_000;
@@ -502,7 +503,7 @@ mod tests {
             thresholds: vec![80],
             ..rules(ResetAlerts::All)
         };
-        let old = snapshot(99.0, None).at(T + 3600);
+        let old = snapshot(99.0, None).at(T + 3600, DEFAULT_INTERVAL_SECS);
         let failed = UsageSnapshot {
             status: Status::Error,
             reason: Some(Reason::PollFailed),

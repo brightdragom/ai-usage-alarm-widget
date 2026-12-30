@@ -30,7 +30,6 @@ pub use collect::{Config, collect, collect_all, data_dir, unix_now};
 pub use connect::{ConnectError, ConnectStep};
 pub use connection::{Connection, ConnectionError, StatuslineConnector};
 pub use forecast::Forecast;
-pub use freshness::STALE_AFTER_SECS;
 pub use history::{History, HistoryPoint, HistorySeries};
 pub use monitor::{Event, Monitor};
 pub use phone::telegram::{Bot as TelegramBot, SECRET as TELEGRAM_SECRET, link as telegram_link};

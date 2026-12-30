@@ -168,6 +168,7 @@ fn is_corrupt(error: &rusqlite::Error) -> bool {
 mod tests {
     use super::*;
     use crate::provider::Provider;
+    use crate::schedule::DEFAULT_INTERVAL_SECS;
     use crate::snapshot::{Reason, Source, UsageWindow};
 
     const T: i64 = 1_738_420_000;
@@ -200,7 +201,7 @@ mod tests {
             sample(T, Some(10.0), T + 9000),
             sample(T, Some(10.0), T + 9000),
             sample(T + 300, None, T + 9000),
-            sample(T + 600, Some(12.0), T + 9000).at(T + 90_000),
+            sample(T + 600, Some(12.0), T + 9000).at(T + 90_000, DEFAULT_INTERVAL_SECS),
             UsageSnapshot::failed(Provider::ClaudeCode, Source::Cli, Reason::PollFailed),
         ] {
             history.record(&snapshot).unwrap();

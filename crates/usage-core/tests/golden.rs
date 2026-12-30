@@ -8,7 +8,8 @@ use std::path::Path;
 
 use serde_json::Value;
 use usage_core::{
-    Provider, Source, UsageSnapshot, antigravity, claude_code, codex, parse_statusline, spend,
+    Provider, Settings, Source, UsageSnapshot, antigravity, claude_code, codex, parse_statusline,
+    spend,
 };
 
 fn text(value: &Value) -> String {
@@ -55,6 +56,7 @@ fn parse(provider: Provider, source: Source, input: &Value, observed_at: i64) ->
 #[test]
 fn fixtures_parse_to_expected_snapshots() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let poll_interval = Settings::default().poll_interval_secs;
     let mut checked = 0;
     for provider in Provider::ALL {
         for entry in fs::read_dir(root.join(provider.id())).unwrap() {
@@ -64,7 +66,8 @@ fn fixtures_parse_to_expected_snapshots() {
             let observed_at = case["observedAt"].as_i64().unwrap();
             let now = case["now"].as_i64().unwrap();
 
-            let actual = parse(provider, expected.source, &case["input"], observed_at).at(now);
+            let parsed = parse(provider, expected.source, &case["input"], observed_at);
+            let actual = parsed.at(now, poll_interval);
             assert_eq!(actual, expected, "{}", path.display());
             checked += 1;
         }
