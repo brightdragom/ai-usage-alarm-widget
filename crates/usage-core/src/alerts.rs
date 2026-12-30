@@ -11,12 +11,9 @@ use crate::file;
 use crate::phone::ntfy;
 use crate::provider::Provider;
 use crate::settings::{ResetAlerts, Settings};
-use crate::snapshot::{Status, UsageSnapshot, UsageWindow};
+use crate::snapshot::{Reason, Status, UsageSnapshot, UsageWindow};
 
 const SAME_PERIOD_SECS: i64 = 60;
-/// 다 쓴 한도는 같은 기간이라도 이 아래로 내려가면 다시 쓸 수 있게 된 것으로 본다.
-/// 같은 기간에 99%와 100%를 오가는 것은 초기화된 것이 아니다.
-const USABLE_BELOW: f64 = 90.0;
 const DAY_SECS: i64 = 24 * 60 * 60;
 /// 컴퓨터를 오래 껐다 켰을 때, 초기화된 지 이만큼 지난 소식은 알리지 않는다.
 const OLD_NEWS_SECS: i64 = DAY_SECS;
@@ -25,14 +22,15 @@ const EARLY_WINDOW_MINUTES: u32 = 7 * 24 * 60;
 /// 이만큼(%) 넘게 썼으면 남은 양이 적어 미리 알리지 않는다.
 const EARLY_MAX_USED: f64 = 70.0;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Alert {
     pub provider: String,
     pub window: UsageWindow,
     pub kind: AlertKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AlertKind {
     /// 임계값을 넘었다. 넘어선 임계값 가운데 가장 높은 것.
     Over(u32),
@@ -121,6 +119,15 @@ impl Alerts {
     /// 새로 알릴 것을 골라 알린 것으로 기록한다.
     pub fn check(&mut self, snapshots: &[UsageSnapshot], rules: &Rules, now: i64) -> Vec<Alert> {
         let before = self.record.clone();
+        // 로그아웃한 뒤에는 다른 계정으로 로그인할 수 있다. 그 계정의 낮은 사용률은 초기화된 것이 아니다.
+        for snapshot in snapshots {
+            if snapshot.reason == Some(Reason::NotSignedIn) {
+                let prefix = format!("{}/", snapshot.provider);
+                self.record
+                    .periods
+                    .retain(|key, _| !key.starts_with(&prefix));
+            }
+        }
         let mut alerts = Vec::new();
         for (snapshot, window) in measured(snapshots).filter(|(snapshot, _)| {
             // 다시 켜면 조회하기 전에 파일에 남은 옛 값이 먼저 보인다. 이것으로 판단하면 이미 알린 것을 또 알린다.
@@ -205,20 +212,10 @@ impl Alerts {
             return None;
         };
         let same = same_period(last.resets_at, window.resets_at);
-        let due = last
-            .resets_at
-            .is_some_and(|at| at <= now + SAME_PERIOD_SECS);
-        let dropped = if !same && due {
-            // 새 기간인데 줄지 않았다면 리셋 시각만 밀린 것일 수 있다.
-            current.used < last.used
-        } else if last.used >= 100 {
-            used < USABLE_BELOW
-        } else {
-            // 리셋 시각이 그대로면 한도가 늘어난 것이다. 예정보다 이르거나 시각을 모르면 크게 줄었을 때만 초기화로 본다.
-            // 조회할 때마다 시각이 밀리는 도구가 있어도 조금 줄 때마다 알리지 않기 위해서다.
-            let unchanged = same && last.resets_at.is_some() && window.resets_at.is_some();
-            !unchanged && current.used < last.used.div_ceil(2)
-        };
+        // 리셋 시각이 그대로면 한도가 늘어난 것이다. 다 써서 막혔던 한도만 다시 쓸 수 있게 됐다고 알린다.
+        let raised = same && last.resets_at.is_some() && window.resets_at.is_some();
+        // 리셋 시각만 바뀌고 사용률은 조금 줄 때도 있으므로, 예정된 시각이 지났어도 크게 줄었을 때만 초기화로 본다.
+        let dropped = (!raised || last.used >= 100) && used < f64::from(last.used) / 2.0;
         if same && !dropped {
             let period = Period {
                 used: last.used.max(current.used),
@@ -569,6 +566,49 @@ mod tests {
         assert_eq!(reset_with(&mut alerts, snapshot(80.0, None), from), []);
         let told = reset_with(&mut alerts, snapshot(3.0, None), from);
         assert_eq!(told, [("five_hour".to_owned(), 84)]);
+    }
+
+    #[test]
+    fn a_small_drop_is_not_a_reset_even_after_the_reset_time() {
+        let (period, next) = (Some(T - 60), Some(T + 90 * 3600));
+        for (before, after, resets_at) in [
+            (85.0, 84.0, next),
+            (85.0, 43.0, next),
+            (100.0, 60.0, next),
+            (100.0, 60.0, period),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut alerts = Alerts::load(dir.path());
+            let all = ResetAlerts::All;
+            assert_eq!(reset_with(&mut alerts, snapshot(before, period), all), []);
+            let told = reset_with(&mut alerts, snapshot(after, resets_at), all);
+            assert_eq!(told, [], "{before}% -> {after}%");
+        }
+    }
+
+    #[test]
+    fn half_is_compared_before_rounding() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let none = [""; 0];
+        let period = Some(T + 3600);
+        assert_eq!(refilled(&mut alerts, snapshot(100.0, period)), none);
+        assert_eq!(refilled(&mut alerts, snapshot(50.0, period)), none);
+        assert_eq!(refilled(&mut alerts, snapshot(49.9, period)), ["five_hour"]);
+    }
+
+    #[test]
+    fn another_account_after_signing_out_is_not_a_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let high = ResetAlerts::High;
+        let first = snapshot(85.0, Some(T + 9000));
+        assert_eq!(reset_with(&mut alerts, first, high), []);
+        let signed_out =
+            UsageSnapshot::failed(Provider::ClaudeCode, Source::Cli, Reason::NotSignedIn);
+        assert_eq!(alerts.check(&[signed_out], &rules(high), T), []);
+        let other = snapshot(3.0, Some(T + 90_000));
+        assert_eq!(reset_with(&mut alerts, other, high), []);
     }
 
     #[test]

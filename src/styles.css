@@ -544,6 +544,36 @@ button.window[aria-pressed="true"] {
   user-select: all;
 }
 
+.recent ol {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.recent p {
+  margin-top: 8px;
+}
+
+.recent time,
+.recent .state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.recent .state {
+  grid-column: 1 / -1;
+}
+
 .tool {
   display: grid;
   grid-template-columns: 1fr;

@@ -162,6 +162,11 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// 공식 프로그램을 새로 설치하면 해결되는지.
+    pub(crate) fn needs_install(self) -> bool {
+        matches!(self, Self::NotInstalled | Self::CliOutdated)
+    }
+
     fn status(self) -> Status {
         match self {
             Self::NoDataYet

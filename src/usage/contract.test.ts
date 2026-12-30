@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import historyExample from "../../contracts/examples/history.json";
+import recentAlertsExample from "../../contracts/examples/recent-alerts.json";
 import settingsExample from "../../contracts/examples/settings.json";
 import schema from "../../contracts/usage-snapshot.schema.json";
 import {
@@ -10,7 +11,9 @@ import {
   LAYOUTS,
   PERIODS,
   PHONE_APPS,
+  PHONE_STATUSES,
   REASONS,
+  type SentAlert,
   type Settings,
   SIZES,
   SOURCES,
@@ -53,6 +56,7 @@ const creditKeys: Record<keyof Credits, true> = {
 const seriesKeys: Record<keyof HistorySeries, true> = { windowId: true, points: true, forecast: true };
 const pointKeys: Record<keyof HistoryPoint, true> = { observedAt: true, usedPercent: true, resetsAt: true };
 const forecastKeys: Record<keyof Forecast, true> = { exhaustsAt: true, percentAtReset: true };
+const alertKeys: Record<keyof SentAlert, true> = { at: true, title: true, body: true, resetAt: true, phone: true };
 const settingsKeys: Record<keyof Settings, true> = {
   size: true,
   layout: true,
@@ -93,11 +97,15 @@ test("허용 값이 스키마와 같다", () => {
   expect(sorted(PERIODS)).toEqual(sorted(properties.credits.properties.period.enum));
 });
 
-test("이력과 설정의 필드 이름이 예시와 같다", () => {
+test("이력, 최근 알림, 설정의 필드 이름이 예시와 같다", () => {
   const [series] = historyExample;
   expect(sorted(Object.keys(seriesKeys))).toEqual(sorted(Object.keys(series ?? {})));
   expect(sorted(Object.keys(pointKeys))).toEqual(sorted(Object.keys(series?.points[0] ?? {})));
   expect(sorted(Object.keys(forecastKeys))).toEqual(sorted(Object.keys(series?.forecast ?? {})));
+  for (const alert of recentAlertsExample) {
+    expect(sorted(Object.keys(alertKeys))).toEqual(sorted(Object.keys(alert)));
+    expect([...PHONE_STATUSES, null]).toContain(alert.phone);
+  }
   expect(sorted(Object.keys(settingsKeys))).toEqual(sorted(Object.keys(settingsExample)));
   expect(SIZES).toContain(settingsExample.size);
   expect(LAYOUTS).toContain(settingsExample.layout);

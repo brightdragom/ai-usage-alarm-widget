@@ -88,6 +88,12 @@ const weekday = new Intl.DateTimeFormat("ko-KR", { weekday: "short" });
 
 const monthDay = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric" });
 
+/** 언제 보더라도 헷갈리지 않게 날짜까지 쓴다. */
+export function dateTimeText(at: number): string {
+  const date = new Date(at * 1000);
+  return `${monthDay.format(date)} ${clock.format(date)}`;
+}
+
 /** 24시간 안이면 시각만, 한 주 안이면 요일을, 더 멀면 날짜를 붙인다. */
 export function timeText(at: number, now: number): string {
   const date = new Date(at * 1000);

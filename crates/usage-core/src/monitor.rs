@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
-use crate::alerts::{Alert, AlertKind, Alerts, Rules, same_period};
+use crate::alerts::{Alert, AlertKind, Alerts, Rules};
 use crate::collect::{Config, collect, unix_now};
 use crate::connect::{self, ConnectError, ConnectStep};
 use crate::history::{History, HistorySeries};
 use crate::phone::{self, Target, ntfy, telegram};
 use crate::process::WAIT_POLL;
 use crate::provider::Provider;
+use crate::recent::{PhoneStatus, Recent, SentAlert};
 use crate::settings::Settings;
 use crate::snapshot::UsageSnapshot;
 use crate::tracker::Tracker;
@@ -24,7 +25,7 @@ const CONNECT_POLL: Duration = Duration::from_millis(100);
 
 /// 휴대폰으로 보내지 못했을 때 다시 해 보기까지의 간격.
 const PHONE_RETRY_SECS: i64 = 5 * 60;
-/// 이만큼 지나도록 보내지 못한 소식은 버린다.
+/// 초기화된 지 이만큼 지난 소식은 보내지 않는다.
 const PHONE_GIVE_UP_SECS: i64 = 60 * 60;
 
 /// 버려지면 조회를 멈춘다. 이미 실행 중인 CLI는 끝나거나 시간이 다 되면 정리된다.
@@ -42,6 +43,7 @@ struct State {
     tracker: Tracker,
     alerts: Alerts,
     rules: Rules,
+    recent: Recent,
     phone: Phone,
     connecting: BTreeMap<&'static str, Connecting>,
 }
@@ -52,10 +54,8 @@ struct Phone {
     target: Option<Target>,
     sending: bool,
     retry_at: i64,
-    /// 아직 보내지 못한 초기화 소식이 생긴 시각.
+    /// 아직 보내지 못한 소식 가운데 마지막으로 초기화된 시각.
     unsent_since: Option<i64>,
-    /// 맡기지 않고 바로 보내기로 한 마지막 초기화의 예정 시각.
-    told: Option<i64>,
 }
 
 impl Phone {
@@ -96,6 +96,7 @@ impl Monitor {
                 tracker: Tracker::new(config.data_dir.clone(), history, settings),
                 alerts: Alerts::load(&config.data_dir),
                 rules: Rules::new(settings),
+                recent: Recent::load(&config.data_dir),
                 phone: Phone::new(settings),
                 connecting: BTreeMap::new(),
                 config,
@@ -118,6 +119,11 @@ impl Monitor {
         state.tracker.history.series(provider, now - span_secs, now)
     }
 
+    /// 최근에 보낸 알림. 새것이 앞에 온다.
+    pub fn recent_alerts(&self) -> Vec<SentAlert> {
+        self.shared.lock().recent.list()
+    }
+
     /// 예정 시각을 기다리지 않고 조회한다. 이미 조회 중인 도구는 건너뛴다.
     pub fn refresh(&self) {
         self.shared.lock().tracker.schedule.make_due();
@@ -132,6 +138,7 @@ impl Monitor {
         let phone = Phone::new(settings);
         if state.phone.target != phone.target {
             state.phone = phone;
+            state.recent.finish_sending(PhoneStatus::Failed);
         }
         for provider in changed {
             state.tracker.restart(provider);
@@ -232,6 +239,52 @@ fn run(shared: &Weak<Shared>) {
     }
 }
 
+impl State {
+    /// 알림을 기록하고, 휴대폰으로 바로 보내야 하는 초기화 소식을 표시해 둔다. 끝내 보내지 못한 소식은 버린다.
+    fn record(&mut self, alerts: &[Alert], now: i64) {
+        let phone = &mut self.phone;
+        let too_old = |since| now - since > PHONE_GIVE_UP_SECS;
+        if !phone.sending && phone.unsent_since.is_some_and(too_old) {
+            phone.unsent_since = None;
+            self.recent.finish_sending(PhoneStatus::Failed);
+        }
+        for alert in alerts {
+            let phone = match alert.kind {
+                AlertKind::Reset { at, .. } => self.queue_for_phone(at, now),
+                AlertKind::Over(_) | AlertKind::ResetsSoon => None,
+            };
+            self.recent.push(SentAlert {
+                at: now,
+                alert: alert.clone(),
+                phone,
+            });
+        }
+        if !alerts.is_empty() {
+            self.recent.save();
+        }
+    }
+
+    fn queue_for_phone(&mut self, reset_at: Option<i64>, now: i64) -> Option<PhoneStatus> {
+        let target = self.phone.target.as_ref()?;
+        if let Some(at) = reset_at {
+            // 문구에 도구 이름이 없으므로 함께 초기화된 한도는 한 번만 알리면 된다.
+            if let Some(told) = self.recent.told(at) {
+                return Some(told);
+            }
+            if target.can_schedule() && self.alerts.is_scheduled(at) {
+                return Some(PhoneStatus::Scheduled);
+            }
+            // 꺼져 있던 동안의 소식을 이제 보내면 문구에 시각이 없어 방금 초기화된 것처럼 보인다.
+            if now - at > PHONE_GIVE_UP_SECS {
+                return Some(PhoneStatus::TooOld);
+            }
+        }
+        let since = reset_at.map_or(now, |at| at.min(now));
+        self.phone.unsent_since = self.phone.unsent_since.max(Some(since));
+        Some(PhoneStatus::Sending)
+    }
+}
+
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -267,8 +320,9 @@ impl Shared {
         } else {
             Vec::new()
         };
+        state.record(&alerts, now);
         // 값이 그대로여도 방금 켰거나 지난번에 보내지 못했으면 보낼 것이 있다.
-        self.tell_phone(&mut state, &alerts, now);
+        self.tell_phone(&mut state, now);
         // 알림을 받은 쪽이 바로 상태를 읽을 수 있도록 잠금을 먼저 푼다.
         drop(state);
         if changed {
@@ -280,7 +334,7 @@ impl Shared {
     }
 
     /// 맡길 수 있으면 앞으로 초기화될 시각에 맞춰 맡겨 두고, 맡기지 않은 채 초기화된 것은 바로 보낸다.
-    fn tell_phone(self: &Arc<Self>, state: &mut State, alerts: &[Alert], now: i64) {
+    fn tell_phone(self: &Arc<Self>, state: &mut State, now: i64) {
         let State {
             phone,
             alerts: record,
@@ -289,30 +343,10 @@ impl Shared {
         let Some(target) = phone.target.clone() else {
             return;
         };
-        let can_schedule = matches!(target, Target::Ntfy { .. });
-        for alert in alerts {
-            let AlertKind::Reset { at, .. } = alert.kind else {
-                continue;
-            };
-            // 문구에 도구 이름이 없으므로 함께 초기화된 한도는 한 번만 알리면 된다.
-            let known = at.is_some_and(|at| {
-                phone
-                    .told
-                    .is_some_and(|told| same_period(Some(told), Some(at)))
-                    || (can_schedule && record.is_scheduled(at))
-            });
-            if !known {
-                phone.told = at;
-                phone.unsent_since.get_or_insert(now);
-            }
-        }
-        phone.unsent_since = phone
-            .unsent_since
-            .filter(|since| now - since <= PHONE_GIVE_UP_SECS);
         if phone.sending || now < phone.retry_at {
             return;
         }
-        let upcoming = if can_schedule {
+        let upcoming = if target.can_schedule() {
             record.to_schedule(state.tracker.shown(), &state.rules, now)
         } else {
             Vec::new()
@@ -331,7 +365,9 @@ impl Shared {
             if unsent {
                 let result = target.send(&config, phone::RESET_TEXT).inspect_err(log);
                 if result.is_ok() {
-                    shared.lock().phone.unsent_since = None;
+                    let mut state = shared.lock();
+                    state.phone.unsent_since = None;
+                    state.recent.finish_sending(PhoneStatus::Sent);
                 }
                 failed |= result.is_err();
             }
@@ -347,9 +383,13 @@ impl Shared {
                     }
                 }
             }
-            let phone = &mut shared.lock().phone;
-            phone.sending = false;
-            phone.retry_at = if failed { now + PHONE_RETRY_SECS } else { 0 };
+            let mut state = shared.lock();
+            state.phone.sending = false;
+            state.phone.retry_at = if failed { now + PHONE_RETRY_SECS } else { 0 };
+            drop(state);
+            if unsent {
+                (shared.on_event)(Event::Changed);
+            }
         });
     }
 }
@@ -364,9 +404,28 @@ mod tests {
     use crate::settings::PhoneApp;
     #[cfg(unix)]
     use crate::snapshot::Reason;
+    use crate::snapshot::UsageWindow;
     use std::time::Instant;
 
     const API: &str = "openai-api";
+
+    fn reset_alert(at: i64) -> Alert {
+        Alert {
+            provider: "codex".into(),
+            window: UsageWindow {
+                id: "codex:300".into(),
+                group: None,
+                window_minutes: Some(300),
+                used_percent: Some(0.0),
+                resets_at: None,
+                disabled: false,
+            },
+            kind: AlertKind::Reset {
+                before: 90,
+                at: Some(at),
+            },
+        }
+    }
 
     fn wait_until(what: &str, done: impl Fn() -> bool) {
         let started = Instant::now();
@@ -480,6 +539,11 @@ mod tests {
 
         monitor.test_phone().unwrap();
         assert!(requests.recv_timeout(wait).unwrap().contains("시험 알림"));
+
+        let mut state = monitor.shared.lock();
+        let status = state.queue_for_phone(Some(reset), reset + 60);
+        assert_eq!(status, Some(PhoneStatus::Scheduled));
+        assert_eq!(state.phone.unsent_since, None, "맡긴 것을 또 보내려 함");
     }
 
     #[cfg(unix)]
@@ -550,6 +614,161 @@ mod tests {
         });
         thread::sleep(Duration::from_millis(1200));
         assert!(requests.try_recv().is_err(), "같은 초기화를 두 번 알림");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn telegram_is_not_told_about_resets_from_hours_ago() {
+        use crate::phone::telegram::tests::TOKEN;
+        use std::os::unix::fs::PermissionsExt;
+        // 위젯이 꺼진 사이 두 도구의 한도가 초기화됐다. 도구마다 따로 조회하므로 알림도 따로 나간다.
+        let told = |hours_ago: i64| {
+            let dir = tempfile::tempdir().unwrap();
+            let now = unix_now();
+            let (ended, next) = (now - hours_ago * 3600 - 60, now + 7200);
+            let iso = jiff::Timestamp::from_second(next).unwrap();
+            let claude = format!(
+                r#"case "$1" in
+                auth) echo '{{"loggedIn":true,"authMethod":"claude.ai"}}';;
+                *) echo '{{"type":"assistant","usage_report":{{"rate_limits":{{"limits":[{{"kind":"session","group":"session","percent":2,"resets_at":"{iso}","scope":null}}]}}}}}}';;
+                esac"#
+            );
+            let codex = format!(
+                r#"sleep 1; while read -r line; do case "$line" in *rateLimits*)
+                id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+                echo '{{"id":'$id',"result":{{"rateLimits":{{"primary":{{"usedPercent":3,"windowDurationMins":300,"resetsAt":{next}}}}}}}}}';;
+                *'"id"'*) echo '{{"id":'$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')',"result":{{}}}}';; esac; done"#
+            );
+            for (name, script) in [("claude", claude), ("codex", codex)] {
+                let path = dir.path().join(name);
+                std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let data = dir.path().join("data");
+            std::fs::create_dir(&data).unwrap();
+            let period = format!(r#"{{"used":85,"resets_at":{ended}}}"#);
+            let record = format!(
+                r#"{{"periods":{{"claude-code/five_hour":{period},"codex/codex:300":{{"used":85,"resets_at":{}}}}}}}"#,
+                ended - 600
+            );
+            std::fs::write(data.join("alerts.json"), record).unwrap();
+
+            let ok = || ("200 OK", r#"{"ok":true,"result":{}}"#.to_owned());
+            let (base, requests) = server(vec![ok(), ok()]);
+            let mut config = Config::from_env().unwrap();
+            config.data_dir = data;
+            config.locator = Locator::only(dir.path());
+            config.phone_base = Some(base);
+            config.secret = |_| ApiKey::parse(&format!("{TOKEN}/42"));
+            let settings = Settings {
+                phone_alerts: true,
+                phone_app: PhoneApp::Telegram,
+                telegram_bot: Some("my_usage_bot".into()),
+                ..Settings::default()
+            };
+            let on_screen = Arc::new(Mutex::new(0));
+            let count = Arc::clone(&on_screen);
+            let monitor = Monitor::start(config, &settings, move |event| {
+                if matches!(event, Event::Alert(_)) {
+                    *count.lock().unwrap() += 1;
+                }
+            })
+            .unwrap();
+            wait_until("두 도구의 초기화 알림", || {
+                *on_screen.lock().unwrap() == 2
+            });
+            thread::sleep(Duration::from_millis(1500));
+            let shown = monitor.recent_alerts();
+            let phone: Vec<_> = shown.iter().filter_map(|sent| sent.phone).collect();
+            drop(monitor);
+            (requests.try_iter().count(), phone)
+        };
+        let just_now = (2, vec![PhoneStatus::Sent; 2]);
+        assert_eq!(told(0), just_now, "방금 초기화된 것은 알린다");
+        let too_old = (0, vec![PhoneStatus::TooOld; 2]);
+        assert_eq!(told(5), too_old, "몇 시간 전의 소식을 방금 일처럼 알림");
+    }
+
+    #[test]
+    fn a_failed_message_is_given_up_an_hour_after_the_reset() {
+        use crate::phone::telegram::tests::TOKEN;
+        let dir = tempfile::tempdir().unwrap();
+        let (base, requests) = server(vec![("500 Internal Server Error", String::new())]);
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        config.phone_base = Some(base);
+        config.secret = |_| ApiKey::parse(&format!("{TOKEN}/42"));
+        let settings = Settings {
+            phone_alerts: true,
+            telegram_bot: Some("my_usage_bot".into()),
+            ..Settings::default()
+        };
+        let monitor = Monitor::start(config, &settings, |_| {}).unwrap();
+        let shared = &monitor.shared;
+        let now = unix_now();
+        let alert = reset_alert(now - 50 * 60);
+        let phone = || monitor.recent_alerts().first().and_then(|sent| sent.phone);
+        {
+            let mut state = shared.lock();
+            state.record(&[alert], now);
+            shared.tell_phone(&mut state, now);
+        }
+        assert_eq!(phone(), Some(PhoneStatus::Sending));
+        requests.recv_timeout(Duration::from_secs(10)).unwrap();
+        wait_until("실패 기록", || shared.lock().phone.retry_at > 0);
+        let unsent = |now| {
+            let mut state = shared.lock();
+            state.record(&[], now);
+            state.phone.unsent_since.is_some()
+        };
+        assert!(unsent(now + 60), "한 시간이 되기 전에 그만둠");
+        assert!(
+            !unsent(now + 11 * 60),
+            "초기화된 지 한 시간이 넘었는데 또 보냄"
+        );
+        assert_eq!(phone(), Some(PhoneStatus::Failed));
+    }
+
+    #[test]
+    fn limits_that_reset_together_are_told_once_in_any_order() {
+        use PhoneStatus::{Failed, Sending, Sent};
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        config.phone_base = Some("http://127.0.0.1:9".into());
+        config.secret = |_| None;
+        let settings = Settings {
+            phone_alerts: true,
+            telegram_bot: Some("my_usage_bot".into()),
+            ..Settings::default()
+        };
+        let monitor = Monitor::start(config, &settings, |_| {}).unwrap();
+        let mut state = monitor.shared.lock();
+        let now = unix_now();
+        let (first, second) = (now - 1200, now - 600);
+        for at in [first, second] {
+            state.record(&[reset_alert(at)], now);
+            assert_eq!(state.phone.unsent_since.take(), Some(at));
+            state.recent.finish_sending(Sent);
+        }
+        // 다른 도구에서 늦게 확인했다. 그사이 한 시간이 지났어도 이미 보낸 소식이다.
+        state.record(&[reset_alert(first)], now + 60);
+        state.record(&[reset_alert(second)], second + PHONE_GIVE_UP_SECS + 60);
+        assert_eq!(
+            state.phone.unsent_since, None,
+            "이미 보낸 소식을 또 보내려 함"
+        );
+
+        // 끝내 보내지 못한 소식이 있을 때 새로 초기화되면 새 소식만 보낸다.
+        let third = now + 60;
+        state.record(&[reset_alert(third)], third);
+        let later = third + PHONE_GIVE_UP_SECS + 1;
+        state.record(&[reset_alert(later)], later);
+        let phone = state.recent.list().into_iter().map(|sent| sent.phone);
+        let expected = [Sending, Failed, Sent, Sent, Sent, Sent].map(Some);
+        assert_eq!(phone.collect::<Vec<_>>(), expected);
     }
 
     #[test]

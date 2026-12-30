@@ -55,14 +55,20 @@ test("로그아웃 상태에서는 값 대신 할 일을 보여준다", async ()
   expect(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" })).toBeTruthy();
 });
 
-test("작은 크기는 가장 빠듯한 한도만, 오래된 값이면 측정 시각도 보여준다", async () => {
-  show([snapshotOf("claude-code/both-windows")], { size: "small" });
-  expect(await screen.findByText("사용 41%")).toBeTruthy();
-  expect(screen.queryByText("사용 24%")).toBeNull();
+test("작은 크기는 도구마다 기간이 가장 짧은 한도만, 오래된 값이면 측정 시각도 보여준다", async () => {
+  // 첫 도구는 7일 한도를, 둘째 도구는 5시간 한도를 더 많이 썼다.
+  show([snapshotOf("claude-code/both-windows"), snapshotOf("codex/both-windows-with-credits")], { size: "small" });
+  expect(await screen.findAllByText("5시간")).toHaveLength(2);
+  expect(screen.getByText("사용 24%")).toBeTruthy();
+  expect(screen.getByText("사용 34%")).toBeTruthy();
+  expect(screen.queryByText("7일")).toBeNull();
   expect(screen.queryByText(/전 측정/)).toBeNull();
   cleanup();
   show([snapshotOf("claude-code/source-idle")], { size: "small" });
   expect(await screen.findByText(/전 측정/)).toBeTruthy();
+  cleanup();
+  show([snapshotOf("claude-code/seven-day-only")], { size: "small" });
+  expect(await screen.findByText("7일")).toBeTruthy();
 });
 
 test("위험 단계는 글자로도 표시한다", async () => {
@@ -92,7 +98,7 @@ test("그래프를 도구마다 접고 펼치며, 그 선택을 저장한다", a
   expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, collapsedTrends: [] });
   cleanup();
   show([snapshotOf("claude-code/both-windows")], { size: "small" });
-  expect(await screen.findByText("사용 41%")).toBeTruthy();
+  expect(await screen.findByText("사용 24%")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /그래프/ })).toBeNull();
 });
 
@@ -260,6 +266,47 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(cancelConnectTool).toHaveBeenCalledWith("claude-code");
   move({});
   expect(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" })).toBeTruthy();
+});
+
+test("오래된 도구는 위젯과 설정에서 바로 업데이트한다", async () => {
+  const connectTool = vi.fn<Source["connectTool"]>().mockResolvedValue();
+  const outdated: UsageSnapshot = { ...snapshotOf("codex/not-signed-in"), reason: "cli_outdated" };
+  const missing: UsageSnapshot = { ...snapshotOf("valid/not-installed"), provider: "claude-code" };
+  show([outdated, missing], {}, { connectTool });
+  const update = await screen.findByRole("button", { name: "ChatGPT · Codex 업데이트" });
+  expect(screen.getByText("도구를 업데이트해야 합니다")).toBeTruthy();
+  expect(screen.queryByText(/연결하면 사용량이 나타납니다/), "이미 연결해 쓰던 도구다").toBeNull();
+  expect(screen.queryByText("Claude Code")).toBeNull();
+  fireEvent.click(update);
+  cleanup();
+
+  show([outdated], {}, { connectTool }, "settings");
+  expect(await screen.findByText(/OpenAI의 공식 프로그램이 오래된 버전입니다/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "ChatGPT · Codex 업데이트" }));
+  expect(connectTool.mock.calls).toEqual([["codex"], ["codex"]]);
+});
+
+test("최근 알림을 휴대폰으로 보냈는지와 함께 보여준다", async () => {
+  const at = Date.UTC(2025, 1, 1, 13, 30) / 1000;
+  const reset = { at, title: "Claude Code 한도가 초기화됐습니다", body: "5시간 한도 · 사용 90% → 1%", resetAt: at - 5 * 3600, phone: "too_old" as const };
+  const recentAlerts = vi.fn<Source["recentAlerts"]>().mockResolvedValueOnce([]).mockResolvedValue([reset, { ...reset, resetAt: null, phone: null }]);
+  const listeners = new Set<() => void>();
+  const onUsageChanged = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  show([], {}, { recentAlerts, onUsageChanged }, "settings");
+  expect(await screen.findByText("아직 보낸 알림이 없습니다.")).toBeTruthy();
+
+  act(() => listeners.forEach((listener) => listener()));
+  const titles = await screen.findAllByText(reset.title);
+  const items = titles.map((title) => title.closest("li")).filter((item) => item !== null);
+  expect(items).toHaveLength(2);
+  const [late, plain] = items.map((item) => item.textContent);
+  expect(late).toContain(reset.body);
+  expect(late).toMatch(/초기화 예정이던 시각: \d+월 \d+일 \d\d:30/);
+  expect(late).toContain("휴대폰으로는 보내지 않음");
+  expect(plain).not.toMatch(/예정|휴대폰/);
 });
 
 test("설정에서 버전을 확인하고 초기화 알림을 바꾼다", async () => {

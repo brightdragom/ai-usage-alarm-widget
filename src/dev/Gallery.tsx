@@ -45,6 +45,9 @@ const firstRun = connecting.flatMap((snapshot) => {
   return [snapshot.provider === "codex" ? snapshot : { ...missing, provider: snapshot.provider }];
 });
 
+/** 도구가 오래되어 사용량을 읽지 못하는 화면. */
+const outdated = connecting.map((snapshot): UsageSnapshot => (snapshot.provider === "codex" ? { ...snapshot, reason: "cli_outdated" } : snapshot));
+
 /** 브라우저에서 여는 개발용 화면. `?theme=dark`로 테마를, `#settings`로 설정 화면을 고른다. */
 export function Gallery() {
   const theme: Theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
@@ -65,6 +68,9 @@ export function Gallery() {
       ))}
       {SIZES.map((size) => (
         <Sample key={size} title={`처음 실행: ${size}`} snapshots={firstRun} size={size} theme={theme} />
+      ))}
+      {SIZES.map((size) => (
+        <Sample key={size} title={`오래된 도구: ${size}`} snapshots={outdated} size={size} theme={theme} />
       ))}
       {devCases.map(([name, snapshot]) => (
         <Sample key={name} title={name} snapshots={[snapshot]} size="medium" theme={theme} />

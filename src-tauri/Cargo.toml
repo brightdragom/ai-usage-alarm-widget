@@ -10,6 +10,7 @@ serde_json.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde.workspace = true
 # 알림에 쓰는 현지 시각. Windows에는 시간대 자료가 없어 함께 넣는다.
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # 텔레그램의 봇 대화를 브라우저로 연다.

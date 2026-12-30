@@ -3,9 +3,11 @@
 //! macOS의 Finder나 Windows 시작 메뉴로 연 앱은 셸의 `PATH`를 물려받지 않으므로
 //! 흔한 설치 위치를 직접 살핀다.
 
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -44,32 +46,56 @@ impl Locator {
 
     #[cfg(test)]
     pub fn only(dir: &Path) -> Self {
+        Self::with_dirs(&[dir])
+    }
+
+    #[cfg(test)]
+    pub fn with_dirs(dirs: &[&Path]) -> Self {
+        let system = ["/bin", "/usr/bin"].map(PathBuf::from);
         Self {
-            dirs: vec![dir.to_owned(), "/bin".into(), "/usr/bin".into()],
+            dirs: dirs
+                .iter()
+                .map(|&dir| dir.to_owned())
+                .chain(system)
+                .collect(),
             bundled: Vec::new(),
             runnable: Arc::default(),
         }
     }
 
-    pub fn find(&self, name: &str) -> Option<PathBuf> {
+    /// 앞의 것이 너무 오래된 버전이면 다음 것을 쓸 수 있게 찾은 순서대로 내놓는다. 뒤의 것은 필요할 때만 찾는다.
+    pub fn candidates<'a>(&'a self, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
         let names = file_names(name);
-        self.dirs
+        let installed = self
+            .dirs
             .iter()
             .filter(|dir| !is_store_alias_dir(dir))
-            .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-            .find(|path| is_executable(path))
-            .or_else(|| self.find_bundled(name))
-            .or_else(|| self.find_in_store_app(name))
+            .flat_map(move |dir| names.iter().map(|name| dir.join(name)).collect::<Vec<_>>())
+            .filter(|path| is_executable(path));
+        let bundled = iter::once_with(|| self.find_bundled(name)).flatten();
+        let in_store_app = iter::once_with(|| self.find_in_store_app(name)).flatten();
+        // `PATH`에는 같은 폴더가 여러 번 있거나 같은 파일을 가리키는 링크가 있을 수 있다.
+        let mut seen = HashSet::new();
+        installed
+            .chain(bundled)
+            .chain(in_store_app)
+            .filter(move |path| {
+                seen.insert(fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+            })
     }
 
-    /// 앱이 업데이트되면 폴더 이름이 바뀌므로 찾을 때마다 다시 살피고, 가장 새것을 고른다.
-    fn find_bundled(&self, name: &str) -> Option<PathBuf> {
-        self.bundled
+    /// 앱이 업데이트되면 폴더 이름이 바뀌므로 찾을 때마다 다시 살핀다. 새것이 앞에 온다.
+    fn find_bundled(&self, name: &str) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = self
+            .bundled
             .iter()
             .filter(|(bundled, ..)| *bundled == name)
             .flat_map(|(_, root, pattern)| expand(root, pattern))
             .filter(|path| is_executable(path))
-            .max_by_key(|path| path.metadata().and_then(|file| file.modified()).ok())
+            .collect();
+        let modified = |path: &PathBuf| path.metadata().and_then(|file| file.modified()).ok();
+        found.sort_by_key(|path| std::cmp::Reverse(modified(path)));
+        found
     }
 
     fn find_in_store_app(&self, name: &str) -> Option<PathBuf> {
@@ -304,7 +330,8 @@ mod tests {
             bundled: Vec::new(),
             runnable: Arc::default(),
         };
-        assert_eq!(locator.find("claude"), Some(expected));
+        let found: Vec<_> = locator.candidates("claude").collect();
+        assert_eq!(found, [expected]);
     }
 
     #[test]
@@ -330,14 +357,30 @@ mod tests {
             bundled: vec![("claude", root.path().into(), pattern)],
             runnable: Arc::default(),
         };
+        let find = |name| locator.candidates(name).collect::<Vec<_>>();
         let [old, new, _] = paths;
-        assert_eq!(locator.find("claude"), Some(new.clone()));
-        assert_eq!(locator.find("codex"), None);
-        fs::remove_file(new).unwrap();
-        assert_eq!(locator.find("claude"), Some(old));
+        assert_eq!(find("claude"), [new.clone(), old.clone()]);
+        assert_eq!(find("codex"), Vec::<PathBuf>::new());
         let installed = bin.join(&file_names("claude")[0]);
         install(&installed);
-        assert_eq!(locator.find("claude"), Some(installed));
+        assert_eq!(find("claude"), [installed, new, old]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_same_program_is_offered_once() {
+        let root = tempfile::tempdir().unwrap();
+        let [first, second] = ["a", "b"].map(|dir| root.path().join(dir));
+        install(&first.join("codex"));
+        fs::create_dir(&second).unwrap();
+        std::os::unix::fs::symlink(first.join("codex"), second.join("codex")).unwrap();
+        let locator = Locator {
+            dirs: vec![first.clone(), first.clone(), second],
+            bundled: Vec::new(),
+            runnable: Arc::default(),
+        };
+        let found: Vec<_> = locator.candidates("codex").collect();
+        assert_eq!(found, [first.join("codex")]);
     }
 
     /// 경로는 사용자들이 이슈에 남긴 실제 위치다. 근거는 `docs/providers.md`에 있다.
@@ -363,7 +406,7 @@ mod tests {
                 bundled: windows_bundled(&root.path().join("Roaming"), &root.path().join("Local")),
                 runnable: Arc::default(),
             };
-            assert_eq!(locator.find(name), Some(program), "{path}");
+            assert_eq!(locator.candidates(name).next(), Some(program), "{path}");
         }
     }
 

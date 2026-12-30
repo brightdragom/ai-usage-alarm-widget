@@ -1,11 +1,13 @@
 //! 트레이(Windows)와 메뉴 막대(macOS)의 요약과 메뉴.
 
+use jiff::tz::TimeZone;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 use usage_core::{Reason, Status, UsageSnapshot, UsageWindow};
 
 use crate::app::{self, App};
+use crate::notify::time;
 use crate::{peek, window};
 
 const TRAY: &str = "main";
@@ -55,7 +57,7 @@ pub fn update(app: &AppHandle) {
         tray.set_menu(Some(menu))?;
         // macOS 메뉴 막대에는 숫자를 바로 보여주고, Windows에는 글자 자리가 없어 도움말로 보여준다.
         #[cfg(target_os = "macos")]
-        tray.set_title(tightest(&snapshots).map(|(_, _, used)| format!("{used:.0}%")))?;
+        tray.set_title(tightest(&snapshots).map(|tight| tight.title()))?;
         Ok(())
     });
     if let Err(error) = result {
@@ -71,7 +73,7 @@ pub fn update_tooltip(app: &AppHandle) {
     let text = peek::icon(app)
         .is_none()
         .then(|| match tightest(&snapshots) {
-            Some((name, window, used)) => format!("{name} {} 사용 {used:.0}%", label(window)),
+            Some(tight) => tight.tooltip(TimeZone::system()),
             None => "AI 사용량".to_owned(),
         });
     if let Some(tray) = app.tray_by_id(TRAY)
@@ -89,7 +91,8 @@ fn menu(app: &AppHandle, snapshots: &[UsageSnapshot]) -> tauri::Result<Menu<Wry>
         "위젯 보이기"
     };
     let mut menu = MenuBuilder::new(app);
-    let lines: Vec<_> = snapshots.iter().filter_map(line).collect();
+    let zone = TimeZone::system();
+    let lines: Vec<_> = snapshots.iter().filter_map(|s| line(s, &zone)).collect();
     for line in &lines {
         menu = menu.item(&MenuItemBuilder::new(line).enabled(false).build(app)?);
     }
@@ -128,7 +131,7 @@ pub fn label(window: &UsageWindow) -> String {
 }
 
 /// 메뉴에 보여줄 도구별 한 줄. 설치하지 않은 도구는 뺀다.
-fn line(snapshot: &UsageSnapshot) -> Option<String> {
+fn line(snapshot: &UsageSnapshot, zone: &TimeZone) -> Option<String> {
     if snapshot.reason == Some(Reason::NotInstalled) {
         return None;
     }
@@ -152,6 +155,11 @@ fn line(snapshot: &UsageSnapshot) -> Option<String> {
         Status::Stale => parts.push("오래된 값".to_owned()),
         Status::Ok => {}
     }
+    if matches!(snapshot.status, Status::Stale | Status::Error)
+        && let Some(at) = measured_at(snapshot, zone)
+    {
+        parts.push(at);
+    }
     Some(format!(
         "{}  {}",
         provider_name(&snapshot.provider),
@@ -159,13 +167,59 @@ fn line(snapshot: &UsageSnapshot) -> Option<String> {
     ))
 }
 
-fn tightest(snapshots: &[UsageSnapshot]) -> Option<(&str, &UsageWindow, f64)> {
+/// 메뉴는 열어 둔 채로 시간이 흐르므로 "5분 전" 대신 시각을 쓴다.
+fn measured_at(snapshot: &UsageSnapshot, zone: &TimeZone) -> Option<String> {
+    let at = time(snapshot.observed_at?, zone.clone())?;
+    Some(format!("{at} 측정"))
+}
+
+/// 가장 많이 쓴 한도.
+struct Tightest<'a> {
+    snapshot: &'a UsageSnapshot,
+    window: &'a UsageWindow,
+    used: f64,
+}
+
+impl Tightest<'_> {
+    /// 자리가 좁아 측정 시각은 도움말과 메뉴에서 보여준다.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn title(&self) -> String {
+        let used = self.used;
+        if self.snapshot.status == Status::Ok {
+            format!("{used:.0}%")
+        } else {
+            format!("{used:.0}% (이전 값)")
+        }
+    }
+
+    fn tooltip(&self, zone: TimeZone) -> String {
+        let name = provider_name(&self.snapshot.provider);
+        let text = format!("{name} {} 사용 {:.0}%", label(self.window), self.used);
+        match measured_at(self.snapshot, &zone) {
+            Some(at) => format!("{text} · {at}"),
+            None => text,
+        }
+    }
+}
+
+fn tightest(snapshots: &[UsageSnapshot]) -> Option<Tightest<'_>> {
     snapshots
         .iter()
-        .flat_map(|s| s.windows.iter().map(|w| (provider_name(&s.provider), w)))
+        .flat_map(|snapshot| {
+            snapshot
+                .windows
+                .iter()
+                .map(move |window| (snapshot, window))
+        })
         .filter(|(_, window)| !window.disabled)
-        .filter_map(|(name, window)| Some((name, window, window.used_percent?)))
-        .max_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
+        .filter_map(|(snapshot, window)| {
+            Some(Tightest {
+                snapshot,
+                window,
+                used: window.used_percent?,
+            })
+        })
+        .max_by(|a, b| a.used.total_cmp(&b.used))
 }
 
 #[cfg(test)]
@@ -182,7 +236,7 @@ mod tests {
 
     #[test]
     fn menu_lines_show_values_or_what_to_check() {
-        let line = |name| line(&expected(name)).unwrap();
+        let line = |name| line(&expected(name), &TimeZone::UTC).unwrap();
         assert_eq!(
             line("claude-code/both-windows"),
             "Claude Code  5시간 24% · 7일 41%"
@@ -190,7 +244,7 @@ mod tests {
         assert_eq!(line("codex/not-signed-in"), "ChatGPT · Codex  확인 필요");
         assert_eq!(
             line("claude-code/source-idle"),
-            "Claude Code  5시간 24% · 7일 41% · 오래된 값"
+            "Claude Code  5시간 24% · 7일 41% · 오래된 값 · 2월 1일 오후 2시 26분 측정"
         );
         assert_eq!(line("openai-api/over-budget"), "OpenAI API  월 예산 108%");
         assert_eq!(
@@ -206,11 +260,26 @@ mod tests {
         unusable.windows[1].used_percent = Some(99.0);
         unusable.windows[1].disabled = true;
         let snapshots = [unusable, expected("codex/additional-limit")];
-        let (name, window, used) = tightest(&snapshots).unwrap();
-        assert_eq!(
-            (name, label(window).as_str(), used),
-            ("ChatGPT · Codex", "Example Model 5시간", 70.0)
+        let tight = tightest(&snapshots).unwrap();
+        assert_eq!(tight.title(), "70%");
+        assert!(
+            tight
+                .tooltip(TimeZone::UTC)
+                .starts_with("ChatGPT · Codex Example Model 5시간 사용 70% · "),
         );
         assert!(tightest(&snapshots[..1]).is_none());
+    }
+
+    #[test]
+    fn an_old_value_is_marked_with_when_it_was_measured() {
+        let snapshots = [expected("claude-code/source-idle")];
+        let measured = snapshots[0].observed_at.unwrap();
+        let at = time(measured, TimeZone::UTC).unwrap();
+        let tight = tightest(&snapshots).unwrap();
+        assert_eq!(tight.title(), "41% (이전 값)");
+        assert_eq!(
+            tight.tooltip(TimeZone::UTC),
+            format!("Claude Code 7일 사용 41% · {at} 측정")
+        );
     }
 }

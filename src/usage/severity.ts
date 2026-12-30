@@ -15,3 +15,8 @@ export const activeWindows = (snapshot: UsageSnapshot) => snapshot.windows.filte
 export function tightest(windows: UsageWindow[]): UsageWindow | undefined {
   return windows.toSorted((a, b) => (b.usedPercent ?? -1) - (a.usedPercent ?? -1))[0];
 }
+
+/** 기간이 가장 짧은 한도. 기간이 같으면 먼저 나온 것. */
+export function shortest(windows: UsageWindow[]): UsageWindow | undefined {
+  return windows.toSorted((a, b) => (a.windowMinutes ?? Number.MAX_VALUE) - (b.windowMinutes ?? Number.MAX_VALUE))[0];
+}

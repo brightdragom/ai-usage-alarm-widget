@@ -488,6 +488,10 @@ Check '초기화되면 텔레그램으로 한 번 알리고, 해제하면 토큰
     Wait-For 10 '초기화 소식' { (& $reset) -gt 0 } | Out-Null
     Start-Sleep 2
     if ((& $reset) -ne 1) { throw "$(& $reset)번 보냄" }
+    Expand $settingsTitle '최근 알림'
+    Wait-Text $settingsTitle '5시간 한도 · 사용 100% → 3%'
+    Wait-Text $settingsTitle '휴대폰으로도 보냄'
+    Assert-NotInFiles $botToken
     Press $settingsTitle '텔레그램 연결 해제'
     Wait-For 10 '자격 증명 삭제' { -not (Stored-Secret 'telegram') } | Out-Null
     Wait-For 5 '연결 해제 저장' { -not (Settings).telegramBot } | Out-Null

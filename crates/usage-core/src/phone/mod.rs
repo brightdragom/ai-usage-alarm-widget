@@ -37,6 +37,11 @@ impl Target {
         }
     }
 
+    /// 앞으로 올 시각에 맞춰 미리 맡길 수 있는지.
+    pub fn can_schedule(&self) -> bool {
+        matches!(self, Self::Ntfy { .. })
+    }
+
     pub fn send(&self, config: &Config, text: &str) -> Result<(), String> {
         let base = config.phone_base.as_deref();
         match self {

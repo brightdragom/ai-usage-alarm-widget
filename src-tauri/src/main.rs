@@ -27,6 +27,7 @@ fn main() -> tauri::Result<()> {
             commands::get_snapshots,
             commands::get_history,
             commands::refresh,
+            commands::get_recent_alerts,
             commands::get_settings,
             commands::update_settings,
             commands::set_api_key,

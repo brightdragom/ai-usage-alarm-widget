@@ -5,15 +5,44 @@ use std::thread;
 use std::time::Duration;
 
 use jiff::{Timestamp, tz::TimeZone};
+use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
-use usage_core::{Alert, AlertKind};
+use usage_core::{Alert, AlertKind, PhoneStatus, SentAlert};
 
 use crate::tray::{label, provider_name};
 
 /// 앱을 설치하고 처음 보내는 알림 두 개가 겹치면 Windows가 하나를 버릴 때가 있다(2026-12-30 확인).
 /// 플러그인은 다 보냈는지 알려 주지 않으므로 넉넉히 띄운다.
 const GAP: Duration = Duration::from_secs(1);
+
+/// 설정 화면에 보여줄 지난 알림. `contracts/examples/recent-alerts.json`과 형식이 같아야 한다.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownAlert {
+    at: i64,
+    title: String,
+    body: String,
+    reset_at: Option<i64>,
+    phone: Option<PhoneStatus>,
+}
+
+impl From<SentAlert> for ShownAlert {
+    fn from(SentAlert { at, alert, phone }: SentAlert) -> Self {
+        let (title, body) = text(&alert, TimeZone::system());
+        let reset_at = match alert.kind {
+            AlertKind::Reset { at, .. } => at,
+            AlertKind::Over(_) | AlertKind::ResetsSoon => None,
+        };
+        Self {
+            at,
+            title,
+            body,
+            reset_at,
+            phone,
+        }
+    }
+}
 
 /// 받은 알림을 하나씩 차례로 띄운다.
 pub fn start(app: AppHandle) -> Sender<Alert> {
@@ -58,8 +87,8 @@ fn text(alert: &Alert, zone: TimeZone) -> (String, String) {
     }
 }
 
-/// 알림 목록에서 나중에 읽어도 헷갈리지 않게 "내일" 대신 날짜를 쓴다.
-fn time(at: i64, zone: TimeZone) -> Option<String> {
+/// 나중에 읽어도 헷갈리지 않게 "내일" 대신 날짜를 쓴다.
+pub fn time(at: i64, zone: TimeZone) -> Option<String> {
     let at = Timestamp::from_second(at).ok()?.to_zoned_datetime(zone);
     let half = if at.hour() < 12 { "오전" } else { "오후" };
     let hour = (at.hour() + 11) % 12 + 1;
@@ -76,8 +105,8 @@ mod tests {
 
     use super::*;
 
-    fn alert(minutes: u32, used: f64, resets_at: Option<i64>, kind: AlertKind) -> (String, String) {
-        let alert = Alert {
+    fn sample(minutes: u32, used: f64, resets_at: Option<i64>, kind: AlertKind) -> Alert {
+        Alert {
             provider: "codex".into(),
             window: UsageWindow {
                 id: "primary".into(),
@@ -88,8 +117,33 @@ mod tests {
                 disabled: false,
             },
             kind,
-        };
+        }
+    }
+
+    fn alert(minutes: u32, used: f64, resets_at: Option<i64>, kind: AlertKind) -> (String, String) {
+        let alert = sample(minutes, used, resets_at, kind);
         text(&alert, TimeZone::fixed(jiff::tz::offset(9)))
+    }
+
+    #[test]
+    fn past_alerts_match_the_contract_example() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../contracts/examples/recent-alerts.json"
+        );
+        let example: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let reset = AlertKind::Reset {
+            before: 84,
+            at: Some(1_738_416_600),
+        };
+        let sent = SentAlert {
+            at: 1_738_416_960,
+            alert: sample(300, 2.0, None, reset),
+            phone: Some(PhoneStatus::Sent),
+        };
+        let shown = serde_json::to_value(ShownAlert::from(sent)).unwrap();
+        assert_eq!(shown, example[0]);
     }
 
     #[test]
