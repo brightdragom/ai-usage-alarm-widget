@@ -71,7 +71,7 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 ## `usage-bridge` 포함
 
 `scripts/build-bridge.cjs`가 `beforeBuildCommand`에서 `src-tauri/binaries/`에 빌드해 넣고, Tauri가 앱 실행 파일 옆에 설치한다.
-개발 빌드에는 `build.rs`가 만든 빈 파일이 들어가므로 설정 화면의 연결 버튼은 설치한 앱에서만 동작한다.
+개발 빌드에서는 그 파일이 없으면 `build.rs`가 설정에서 빼고 빌드한다. 이때 설정 화면의 연결 버튼은 `cargo build -p usage-bridge`로 만든 파일이 앱 옆에 있어야 동작한다.
 
 ## CI
 

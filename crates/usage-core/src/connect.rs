@@ -276,16 +276,24 @@ mod tests {
             &format!(r#"[ "$1" = login ] && {{ echo $$ > pid; exec sleep 30; }}; {SIGNED_OUT}"#),
         );
         let cancelled = AtomicBool::new(false);
-        let started = Instant::now();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(500));
+        let path = bench.dir.path().join("pid");
+        let started = || fs::read_to_string(&path).is_ok_and(|pid| pid.ends_with('\n'));
+        let cancelled_at = std::thread::scope(|scope| {
+            // 로그인 명령이 시작된 뒤에 취소한다. macOS는 새 스크립트를 처음 실행할 때 검사하느라 늦게 시작한다.
+            let cancel = scope.spawn(|| {
+                let waiting = Instant::now();
+                while !started() && waiting.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 cancelled.store(true, Ordering::Relaxed);
+                Instant::now()
             });
             assert_eq!(bench.connect(&cancelled), Ok(()));
+            cancel.join().unwrap()
         });
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let pid = fs::read_to_string(bench.dir.path().join("pid")).unwrap();
+        assert!(cancelled_at.elapsed() < Duration::from_secs(5));
+        assert!(started(), "로그인 명령이 시작되지 않음");
+        let pid = fs::read_to_string(&path).unwrap();
         let alive = std::process::Command::new("kill")
             .args(["-0", pid.trim()])
             .stderr(std::process::Stdio::null())

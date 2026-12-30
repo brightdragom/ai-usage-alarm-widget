@@ -158,7 +158,7 @@ pub fn connector() -> Result<StatuslineConnector> {
 }
 
 /// 설치 파일은 `usage-bridge`를 앱 실행 파일과 같은 폴더에 둔다.
-/// 개발 빌드에는 빈 파일이 들어 있다 (`build.rs`). 그것을 사용자의 설정에 연결하면 안 된다.
+/// 개발 빌드에는 없거나, 예전 `build.rs`가 만든 빈 파일이 남아 있을 수 있다. 그것을 사용자의 설정에 연결하면 안 된다.
 fn bridge_path() -> Option<PathBuf> {
     let name = format!("usage-bridge{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::current_exe().ok()?.with_file_name(name);
