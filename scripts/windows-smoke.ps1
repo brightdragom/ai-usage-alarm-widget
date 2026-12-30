@@ -111,6 +111,8 @@ function Check($name, [scriptblock]$body) {
     catch {
         $status = '실패'; $detail = $_.Exception.Message
         (Capture "failed-$($results.Count + 1)").Dispose()
+        # 앱이 꺼진 채로 두면 뒤의 항목이 모두 따라 실패해 원인이 묻힌다.
+        if ($script:process.HasExited -and (Test-Path $app)) { $script:process = Start-App }
     }
     $results.Add([pscustomobject]@{ 결과 = $status; 항목 = $name; 내용 = $detail })
     Write-Host "[$status] $name - $detail"
@@ -167,18 +169,28 @@ function Switch-Box($title, $name) { (Element $title $name 'CheckBox').GetCurren
 function Start-App { Start-Process $app -PassThru }
 function Stop-App {
     $family = Family
+    # 끝난 뒤에는 읽을 수 없으므로 무엇이었는지 먼저 적어 둔다.
+    $names = @{}
+    $family | ForEach-Object { $names[$_.Id] = "$($_.Name) $([regex]::Match("$($_.CommandLine)", '--type=\S+').Value) $($_.Id)" }
     Stop-Process $script:process -Force
-    Wait-For 15 '웹뷰 프로세스까지 종료' { -not ($family | Where-Object { -not $_.HasExited }) } | Out-Null
+    $left = { $family | Where-Object { -not $_.HasExited } | ForEach-Object { $names[$_.Id] } }
+    try { Wait-For 15 '웹뷰 프로세스까지 종료' { -not (& $left) } | Out-Null }
+    catch { throw "$($_.Exception.Message): $((& $left) -join ', ')" }
 }
 # CI는 관리자 권한이라 모든 사용자(HKLM)에 등록된다. 보통 사용자는 HKCU에 등록된다.
 $runKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 function Autostart-Entry { 'HKLM', 'HKCU' | ForEach-Object { (Get-ItemProperty "${_}:\$runKey" -ErrorAction SilentlyContinue).PSObject.Properties } | Where-Object { "$($_.Value)" -match 'ai-usage-widget\.exe' } }
 function Settings { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
+# 앱과 그 아래의 프로세스. Windows는 끝난 프로세스의 번호를 다시 쓰므로, 부모보다 먼저 시작한 것은 번호가 맞아도 자식이 아니다.
 function Family {
-    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
-    $ids = @($script:process.Id)
-    for ($i = 0; $i -lt $ids.Count; $i++) { $ids += @($all | Where-Object ParentProcessId -EQ $ids[$i] | ForEach-Object ProcessId) }
-    Get-Process -Id $ids -ErrorAction SilentlyContinue
+    if ($script:process.HasExited) { throw '앱이 실행 중이 아님' }
+    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CreationDate
+    $found = @($all | Where-Object ProcessId -EQ $script:process.Id)
+    for ($i = 0; $i -lt $found.Count; $i++) {
+        $parent = $found[$i]
+        $found += @($all | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate })
+    }
+    Get-Process -Id $found.ProcessId -ErrorAction SilentlyContinue
 }
 
 # 투명한 부분을 알아볼 수 있도록 자홍색 화면을 뒤에 깐다.
