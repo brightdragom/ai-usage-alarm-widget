@@ -372,6 +372,15 @@ test("문제 기록을 펼치면 읽어 오고 복사한다", async () => {
   expect(await screen.findByText("복사했습니다.")).toBeTruthy();
   expect(writeText).toHaveBeenLastCalledWith("첫 줄\n둘째 줄\n");
   expect(log).toHaveBeenCalledTimes(2);
+
+  // 다시 읽지 못했으면 옛 기록을 지금 것처럼 복사하게 두지 않는다.
+  log.mockRejectedValue("읽을 수 없음");
+  open(false);
+  await waitFor(() => expect(details.open).toBe(false));
+  await new Promise((done) => setTimeout(done));
+  open(true);
+  expect(await screen.findByText(/기록을 불러오지 못했습니다/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "복사" })).toBeNull();
   Reflect.deleteProperty(navigator, "clipboard");
 });
 

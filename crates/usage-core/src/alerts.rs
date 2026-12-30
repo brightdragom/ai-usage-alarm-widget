@@ -125,11 +125,19 @@ struct Record {
     sent: BTreeMap<String, Sent>,
 }
 
+/// 도구를 읽지 못하고 지난 시간(초). 컴퓨터가 잠든 시간은 넣지 않는다.
+#[derive(Default)]
+pub(crate) struct Failing {
+    pub total: i64,
+    /// 그 가운데 로그인처럼 사용자가 할 일이 있는 상태로 마지막까지 이어진 시간.
+    pub to_do: i64,
+}
+
 pub(crate) struct Alerts {
     path: PathBuf,
     record: Record,
-    /// 읽지 못하는 도구와 그렇게 지난 시간(초). 컴퓨터가 잠든 시간은 넣지 않는다.
-    pub(crate) failing: BTreeMap<String, i64>,
+    /// 지금 읽지 못하는 도구.
+    pub(crate) failing: BTreeMap<String, Failing>,
     checked_at: i64,
 }
 
@@ -202,7 +210,7 @@ impl Alerts {
             let soon = rules.early && self.resets_soon(snapshot, window, now);
             let run_out = rules
                 .run_out
-                .then(|| self.runs_out(snapshot, window, &exhausts_at))
+                .then(|| self.runs_out(snapshot, window, &exhausts_at, now))
                 .flatten();
             // 바닥날 것 같다는 알림에는 사용률과 초기화 시각도 있다. 함께 나올 알림을 따로 띄우지 않는다.
             let alone = run_out.is_none();
@@ -257,14 +265,22 @@ impl Alerts {
                 }
                 continue;
             }
-            let Some((reason, wait)) = failure(snapshot, interval) else {
+            let Some(reason) = snapshot.reason else {
                 continue;
             };
+            // 오래된 값은 보통 다음 조회까지만 보인다. 계속 오래됐으면 statusline의 옛 값이 조회 실패를 가리고 있는 것이다.
             let failing = self.failing.entry(id.clone()).or_default();
-            *failing += passed;
+            failing.total += passed;
+            failing.to_do = match snapshot.status {
+                Status::Unavailable => failing.to_do + passed,
+                _ => 0,
+            };
+            let [total, to_do] =
+                [STOPPED_ERROR_SECS, STOPPED_SECS].map(|wait| wait.max(two_queries(id, interval)));
+            let long_enough = failing.total >= total || failing.to_do >= to_do;
             let seen = self.record.seen.get(id);
             let in_use = seen.is_some_and(|seen| now - seen <= UNUSED_SECS);
-            if !rules.stopped || *failing < wait || !in_use || self.record.stopped.contains(id) {
+            if !rules.stopped || !long_enough || !in_use || self.record.stopped.contains(id) {
                 continue;
             }
             let before = self.record.clone();
@@ -395,6 +411,7 @@ impl Alerts {
         snapshot: &UsageSnapshot,
         window: &UsageWindow,
         exhausts_at: impl Fn(&str, &str) -> Option<i64>,
+        now: i64,
     ) -> Option<i64> {
         let resets_at = window.resets_at?;
         let key = key(snapshot, window);
@@ -411,7 +428,9 @@ impl Alerts {
             .window_minutes
             .map_or(0, |minutes| i64::from(minutes) * 60 / RUN_OUT_MARGIN);
         let latest = resets_at - margin.max(RUN_OUT_MIN_MARGIN_SECS);
-        let at = exhausts_at(&snapshot.provider, &window.id).filter(|at| *at <= latest)?;
+        let at = exhausts_at(&snapshot.provider, &window.id)
+            // 측정한 지 조금 지난 값으로 예상하면 이미 지난 시각이 나오기도 한다.
+            .filter(|at| *at > now && *at <= latest)?;
         self.record.run_out.insert(key, resets_at);
         Some(at)
     }
@@ -472,7 +491,8 @@ impl Alerts {
             .map_err(io::Error::from)
             .and_then(|text| file::replace(&self.path, &text));
         if let Err(error) = result {
-            log::write(format_args!("알림 기록을 저장하지 못함: {error}"));
+            // 조회할 때마다 저장하므로 같은 실패가 되풀이된다.
+            log::change("알림 기록을 저장하지 못함", error);
         }
     }
 }
@@ -491,18 +511,11 @@ fn measured(snapshots: &[UsageSnapshot]) -> impl Iterator<Item = (&UsageSnapshot
         .filter(|(_, window)| !window.disabled)
 }
 
-/// 값을 읽지 못하는 이유와, 그 상태가 얼마나 이어지면 알릴지.
-fn failure(snapshot: &UsageSnapshot, interval: i64) -> Option<(Reason, i64)> {
-    let wait = match snapshot.status {
-        Status::Unavailable => STOPPED_SECS,
-        // 조회가 되면 오래된 값은 다음 조회까지만 보인다. 계속 오래됐으면 statusline의 옛 값이 실패를 가리고 있는 것이다.
-        Status::Error | Status::Stale => STOPPED_ERROR_SECS,
-        Status::Ok => return None,
-    };
-    // 도구가 스스로 업데이트하는 동안에는 잠깐 사라진다. 한 번 실패한 것으로는 알리지 않는다.
-    let interval = Provider::from_id(&snapshot.provider)
-        .map_or(interval, |provider| interval_for(provider, interval));
-    Some((snapshot.reason?, wait.max(2 * interval + WAKE_GAP_SECS)))
+/// 두 번은 조회했을 시간. 도구가 스스로 업데이트하는 동안에는 잠깐 사라지므로 한 번 실패한 것으로는 알리지 않는다.
+fn two_queries(provider: &str, interval: i64) -> i64 {
+    let interval =
+        Provider::from_id(provider).map_or(interval, |provider| interval_for(provider, interval));
+    2 * interval + WAKE_GAP_SECS
 }
 
 /// 월 예산은 사용자가 정한 금액이라 다 써도 막히지 않고, 초기화돼도 새로 생기는 것이 없다.
@@ -1018,6 +1031,16 @@ mod tests {
     }
 
     #[test]
+    fn a_time_already_past_is_not_a_forecast() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = Alerts::load(dir.path());
+        let late = snapshot(99.0, Some(T + 7200));
+        assert_eq!(run_out(&mut alerts, &late, T), [AlertKind::Over(80)]);
+        let at = T + 60;
+        assert_eq!(run_out(&mut alerts, &late, at), [AlertKind::RunsOut { at }]);
+    }
+
+    #[test]
     fn a_long_limit_needs_to_run_out_much_earlier() {
         let dir = tempfile::tempdir().unwrap();
         let mut alerts = Alerts::load(dir.path());
@@ -1109,6 +1132,28 @@ mod tests {
     }
 
     #[test]
+    fn a_login_lost_during_a_long_failure_is_not_told_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let failed = failing(Reason::PollFailed);
+        assert_eq!(watch(&mut alerts, &failed, T, 3600), []);
+        let signed_out = failing(Reason::NotSignedIn);
+        let from = T + 3600;
+        let told = watch(&mut alerts, &signed_out, from, 3600);
+        let stopped = AlertKind::Stopped(Reason::NotSignedIn);
+        assert_eq!(told, [(STOPPED_SECS, stopped)]);
+
+        // 두 상태를 오가더라도 오래 읽지 못했으면 알린다.
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let told = (0..24).flat_map(|turn| {
+            let state = if turn % 2 == 0 { &failed } else { &signed_out };
+            watch(&mut alerts, state, T + turn * 600, 599)
+        });
+        assert_eq!(told.count(), 1);
+    }
+
+    #[test]
     fn time_asleep_is_not_counted_as_failing() {
         let dir = tempfile::tempdir().unwrap();
         let mut alerts = used_before(dir.path());
@@ -1151,11 +1196,8 @@ mod tests {
 
     #[test]
     fn one_failed_query_is_not_enough_when_queries_are_far_apart() {
-        let wait = |interval| failure(&failing(Reason::NotInstalled), interval).unwrap().1;
-        assert_eq!(wait(DEFAULT_INTERVAL_SECS), STOPPED_SECS);
-        assert_eq!(wait(1800), 3660);
-        let mut api = failing(Reason::NotSignedIn);
-        api.provider = Provider::ClaudeApi.id().into();
-        assert_eq!(failure(&api, 60).unwrap().1, 7260);
+        assert!(two_queries("claude-code", DEFAULT_INTERVAL_SECS) < STOPPED_SECS);
+        assert_eq!(two_queries("claude-code", 1800), 3660);
+        assert_eq!(two_queries("claude-api", 60), 7260);
     }
 }

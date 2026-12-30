@@ -12,7 +12,11 @@ export function ProblemLog() {
   const load = (open: boolean) => {
     setMessage(undefined);
     if (!open) return;
-    source.log().then(setText, (reason: unknown) => setMessage(`기록을 불러오지 못했습니다. ${String(reason)}`));
+    source.log().then(setText, (reason: unknown) => {
+      // 지난번에 읽은 기록을 지금 것으로 알고 보내지 않게 한다.
+      setText(undefined);
+      setMessage(`기록을 불러오지 못했습니다. ${String(reason)}`);
+    });
   };
   const copy = async () => {
     try {

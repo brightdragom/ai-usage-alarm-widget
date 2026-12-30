@@ -350,7 +350,8 @@ impl Shared {
         self.tell_phone(&mut state, now);
         // 알림을 받은 쪽이 바로 상태를 읽을 수 있도록 잠금을 먼저 푼다.
         drop(state);
-        if changed {
+        // 조회 중단은 화면의 값이 그대로일 때 알리지만, 최근 알림 목록은 달라진다.
+        if changed || !alerts.is_empty() {
             (self.on_event)(Event::Changed);
         }
         for alert in alerts {
@@ -550,9 +551,13 @@ mod tests {
         drop(history);
 
         let (sender, events) = std::sync::mpsc::channel();
-        let monitor = Monitor::start(config, &Settings::default(), move |event| {
-            if let Event::Alert(alert) = event {
+        let (changed, changes) = std::sync::mpsc::channel();
+        let monitor = Monitor::start(config, &Settings::default(), move |event| match event {
+            Event::Alert(alert) => {
                 let _ = sender.send(alert);
+            }
+            Event::Changed => {
+                let _ = changed.send(());
             }
         })
         .unwrap();
@@ -570,8 +575,15 @@ mod tests {
             let shown = monitor.snapshots();
             shown.iter().any(|s| s.reason == Some(Reason::NotSignedIn))
         });
+        let long = crate::alerts::Failing {
+            total: 3600,
+            to_do: 3600,
+        };
+        // 화면의 최근 알림도 다시 읽게 해야 한다.
+        while changes.try_recv().is_ok() {}
         let id = "claude-code".to_owned();
-        monitor.shared.lock().alerts.failing.insert(id, 3600);
+        monitor.shared.lock().alerts.failing.insert(id, long);
+        assert!(changes.recv_timeout(wait).is_ok());
         let alert = events.recv_timeout(wait).unwrap();
         assert_eq!(alert.kind, AlertKind::Stopped(Reason::NotSignedIn));
         let recent = monitor.recent_alerts();

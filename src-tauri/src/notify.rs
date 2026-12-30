@@ -134,7 +134,7 @@ fn what_to_do(provider: &str, reason: Reason) -> &'static str {
         Reason::ParseFailed => {
             "공식 프로그램의 출력이 바뀐 것 같습니다. 위젯의 새 버전이 필요할 수 있습니다"
         }
-        _ => "여러 번 조회했지만 새 값을 받지 못했습니다. 위젯에는 마지막으로 읽은 값이 보입니다",
+        _ => "여러 번 조회했지만 새 값을 받지 못했습니다. 위젯에 값이 보이면 지난 값입니다",
     }
 }
 
@@ -257,6 +257,9 @@ mod tests {
         assert_eq!(body, "로그인이 풀렸습니다. 위젯에서 '로그인'을 눌러 주세요");
         let (_, body) = stopped("claude-api", Reason::NotSignedIn);
         assert!(body.contains("키를 다시 등록"), "{body}");
+        // 다시 켠 뒤로 한 번도 읽지 못했으면 위젯에 값이 없다.
+        let (_, body) = stopped("claude-code", Reason::PollFailed);
+        assert!(body.contains("값이 보이면"), "{body}");
     }
 
     #[test]

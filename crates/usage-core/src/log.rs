@@ -165,28 +165,45 @@ impl Log {
 fn clean(text: &str, user: &str) -> String {
     const BREAKS: &str = "/\\\"'`,;=&?<>()[]{}|";
     let mut text = text.replace(|c: char| c.is_control(), " ");
-    if user.contains(' ') {
-        // 아래에서는 띄어쓰기로 나눈 낱말만 본다.
+    if user.contains(|c: char| c.is_whitespace() || BREAKS.contains(c)) {
+        // 아래에서는 이런 글자로 나눈 낱말만 본다.
         text = text.replace(user, REMOVED);
     }
+    let text = without_home_names(&text);
     let mut cleaned = String::with_capacity(text.len());
-    // 홈 폴더의 이름이 바로 뒤에 오는 폴더. 예: `/Users/이름`, `C:\Users\이름`
-    let mut in_homes = false;
     for piece in text.split_inclusive(|c: char| c.is_whitespace() || BREAKS.contains(c)) {
         let word = piece.trim_end_matches(|c: char| c.is_whitespace() || BREAKS.contains(c));
-        let is_user = !word.is_empty() && (in_homes || word.eq_ignore_ascii_case(user));
+        let is_user = !word.is_empty() && word.eq_ignore_ascii_case(user);
         cleaned += if is_user || is_private(word) {
             REMOVED
         } else {
             word
         };
         cleaned += &piece[word.len()..];
-        in_homes = ["Users", "home"]
-            .iter()
-            .any(|homes| word.eq_ignore_ascii_case(homes))
-            && piece.ends_with(['/', '\\']);
     }
     cleaned
+}
+
+/// 홈 폴더의 이름을 지운다. 예: `/Users/이름/a`, `C:\Users\성 이름\a`
+fn without_home_names(text: &str) -> String {
+    const SLASHES: [char; 2] = ['/', '\\'];
+    let mut cleaned = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(slash) = rest.find(SLASHES) {
+        let (before, after) = rest.split_at(slash + 1);
+        cleaned += before;
+        rest = after;
+        let folder = before[..slash].to_ascii_lowercase();
+        if folder == "users" || folder == "home" {
+            // 이름에 띄어쓰기가 있을 수 있어 다음 폴더까지 지운다. 경로가 여기서 끝나면 한 낱말만 지운다.
+            let end = rest
+                .find(SLASHES)
+                .or_else(|| rest.find(char::is_whitespace));
+            cleaned += REMOVED;
+            rest = &rest[end.unwrap_or(rest.len())..];
+        }
+    }
+    cleaned + rest
 }
 
 fn is_private(word: &str) -> bool {
@@ -215,6 +232,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_with_spaces_or_quotes_is_removed_whole() {
+        for (text, user, expected) in [
+            (
+                r"C:\Users\O'Example\AppData\a.db",
+                "O'Example",
+                r"C:\Users\(지움)\AppData\a.db",
+            ),
+            ("D:/O'Example/a.db", "O'Example", "D:/(지움)/a.db"),
+            ("/Users/Kim Gildong", "Kim Gildong", "/Users/(지움)"),
+        ] {
+            assert_eq!(clean(text, user), expected);
+        }
+    }
+
+    #[test]
     fn private_text_is_removed() {
         let clean = |text| clean(text, "gildong");
         for (text, expected) in [
@@ -227,6 +259,11 @@ mod tests {
                 "열지 못함: /Users/someone/Library/x.db",
                 "열지 못함: /Users/(지움)/Library/x.db",
             ),
+            (
+                r"C:\Users\Kim Gildong\Work\a.db",
+                r"C:\Users\(지움)\Work\a.db",
+            ),
+            ("/home/someone (os error 2)", "/home/(지움) (os error 2)"),
             ("D:\\Profiles\\gildong\\a", "D:\\Profiles\\(지움)\\a"),
             (
                 "https://api.telegram.org/bot123456:ABCDEFGHIJKLMNOPQRSTUVWX/send",
