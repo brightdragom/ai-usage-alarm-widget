@@ -10,11 +10,12 @@
 | `get_snapshots` | 없음 | `UsageSnapshot[]`. 메모리에 있는 최신 값이라 바로 돌아온다. 아직 조회하지 못한 도구와 숨긴 도구는 빠진다 |
 | `get_history` | `provider`, `spanSecs` | `HistorySeries[]`. 지금부터 `spanSecs` 이전까지. 점이 많으면 240개 안팎으로 솎는다 |
 | `refresh` | 없음 | 없음. 조회를 시작하기만 한다. 결과는 `usage-changed`로 알린다 |
+| `get_recent_alerts` | 없음 | `SentAlert[]`. 최근에 보낸 알림을 새것부터 20개까지. 목록이 바뀌면 `usage-changed`로 알린다 |
 | `get_settings` | 없음 | `Settings` |
 | `update_settings` | `settings` | 실제로 적용된 `Settings`. `position`, `autostart`, `phoneTopic`, `telegramBot`은 무시한다 (앱이 관리한다). `phoneApp`이 `ntfy`일 때 `phoneAlerts`를 처음 켜면 `phoneTopic`을 만들어 돌려준다. `apiBudgets`는 이미 등록한 API의 예산만 바꾼다 |
 | `set_api_key` | `provider`, `key` | 바뀐 `Settings`. 키는 OS 보안 저장소에만 두고 다시 돌려주지 않는다. `provider`는 `openai-api`나 `claude-api` |
 | `delete_api_key` | `provider` | 바뀐 `Settings`. 키, 예산, 그 API의 이력을 함께 지운다 |
-| `connect_tool` | `provider` | 없음. 도구가 없으면 공식 설치 스크립트로 설치하고, 로그인하지 않았으면 브라우저 로그인을 연다. 끝나거나 취소할 때까지 돌아오지 않는다 |
+| `connect_tool` | `provider` | 없음. 도구가 없거나 너무 오래됐으면 공식 설치 스크립트로 최신 버전을 설치하고, 로그인하지 않았으면 브라우저 로그인을 연다. 끝나거나 취소할 때까지 돌아오지 않는다 |
 | `cancel_connect_tool` | `provider` | 없음. 취소하면 `connect_tool`은 오류 없이 끝난다 |
 | `get_connecting` | 없음 | 연결하는 중인 도구만 담은 `{ [provider]: "checking" \| "installing" \| "signing_in" }`. 단계가 바뀌면 `usage-changed`로 알린다 |
 | `get_autostart` | 없음 | `boolean` |
@@ -41,6 +42,8 @@
 
 - `UsageSnapshot`: `usage-snapshot.schema.json`
 - `HistorySeries[]`: `examples/history.json`. `resetsAt`이 달라지는 지점이 리셋이다. 근거가 부족하면 `forecast`가 `null`이다.
+- `SentAlert[]`: `examples/recent-alerts.json`. `title`과 `body`는 화면에 뜬 알림의 문구와 같다. `resetAt`은 초기화 알림일 때만 있고, 초기화될 예정이던 시각이다.
+  `phone`은 `sending`, `sent`, `failed`, `scheduled`(ntfy에 미리 예약함), `too_old`(초기화된 지 한 시간이 넘어 보내지 않음) 가운데 하나다. 휴대폰으로 보낼 알림이 아니면 `null`이다.
 - `Settings`: `examples/settings.json`. 데이터 폴더의 `settings.json`도 같은 형식이다.
   `apiBudgets`에는 키를 등록한 API만 있고, 값은 월 예산(달러)이다. 예산을 정하지 않았으면 `null`이다.
   `resetAlerts`는 `off`, `used_up`(다 쓴 한도만), `high`(80% 넘게 쓴 한도도), `all` 가운데 하나다. 0.3.0까지 쓰던 `refillAlerts`가 `false`이면 `off`로 읽는다.

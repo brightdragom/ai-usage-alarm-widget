@@ -28,14 +28,10 @@ const samePeriod = (a: HistoryPoint, b: HistoryPoint) =>
   (a.resetsAt !== null && b.resetsAt !== null && Math.abs(a.resetsAt - b.resetsAt) <= SAME_PERIOD);
 
 /**
- * 사용량이 실제로 비워졌는지. 리셋 시각만 뒤로 밀리고 사용률은 그대로인 도구가 있어 시각만 보고 판단하지 않는다.
- * 예고된 시각보다 이르면 크게 줄었을 때만 리셋으로 본다. `alerts.rs`의 `reset`과 같은 원칙이다.
+ * 사용량이 실제로 비워졌는지. 리셋 시각만 바뀌고 사용률은 그대로이거나 조금 줄 때가 있어 시각만 보고 판단하지 않는다.
+ * 크게 줄었을 때만 리셋으로 본다. `alerts.rs`의 `reset`과 같은 원칙이다.
  */
-function wasReset(before: HistoryPoint, after: HistoryPoint): boolean {
-  if (samePeriod(before, after)) return false;
-  const due = before.resetsAt !== null && before.resetsAt <= after.observedAt + SAME_PERIOD;
-  return after.usedPercent < (due ? before.usedPercent : before.usedPercent / 2);
-}
+const wasReset = (before: HistoryPoint, after: HistoryPoint) => !samePeriod(before, after) && after.usedPercent < before.usedPercent / 2;
 
 export function buildTrend({ points, forecast }: HistorySeries, span: number, now: number): Trend {
   // 이력은 폭에 맞춰 솎아서 오므로 간격이 span에 비례해 넓어진다.

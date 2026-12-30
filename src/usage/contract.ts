@@ -1,6 +1,6 @@
 // contracts/usage-snapshot.schema.json에 대응하는 타입.
 // 모르는 값은 0이 아니라 null이고, 시각은 모두 유닉스 초(UTC)다.
-// 창 이력과 설정은 contracts/examples/의 history.json, settings.json과 같은 형식이다.
+// 창 이력, 설정, 최근 알림은 contracts/examples/의 history.json, settings.json, recent-alerts.json과 같은 형식이다.
 // 필드나 값이 스키마나 예시와 어긋나면 contract.test.ts가 실패한다.
 
 export const SOURCES = ["statusline", "cli", "admin-api"] as const;
@@ -124,6 +124,20 @@ export interface Settings {
   apiBudgets: Record<string, number | null>;
   /** 셸이 관리한다. 화면에서는 읽거나 바꾸지 않는다. */
   position: { monitor: string | null; x: number; y: number; size: { width: number; height: number } | null } | null;
+}
+
+export const PHONE_STATUSES = ["sending", "sent", "failed", "scheduled", "too_old"] as const;
+export type PhoneStatus = (typeof PHONE_STATUSES)[number];
+
+/** 이미 보낸 알림. 문구는 화면에 뜬 것과 같다. */
+export interface SentAlert {
+  at: number;
+  title: string;
+  body: string;
+  /** 초기화 알림이면 초기화될 예정이던 시각. */
+  resetAt: number | null;
+  /** 휴대폰으로 보낼 알림이 아니면 null. */
+  phone: PhoneStatus | null;
 }
 
 /** 도구를 연결하는 단계. */

@@ -50,6 +50,8 @@ impl From<std::io::Error> for ProcessError {
 #[derive(Debug)]
 pub(crate) struct Output {
     pub success: bool,
+    /// 스크립트를 실행할 프로그램(예: Node)이 없거나 실행할 수 없었다. Unix에서만 알 수 있다.
+    pub not_started: bool,
     pub stdout: String,
     pub stderr: String,
 }
@@ -156,6 +158,7 @@ impl Process {
             if let Some(status) = self.child.try_wait()? {
                 return Ok(Output {
                     success: status.success(),
+                    not_started: cfg!(unix) && matches!(status.code(), Some(126 | 127)),
                     stdout,
                     stderr,
                 });

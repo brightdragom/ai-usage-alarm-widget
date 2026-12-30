@@ -10,6 +10,7 @@ use usage_core::{
 };
 
 use crate::app::{self, App};
+use crate::notify::ShownAlert;
 use crate::{autostart, window};
 
 type Result<T> = std::result::Result<T, String>;
@@ -40,6 +41,12 @@ pub fn refresh(app: State<'_, App>) {
     if let Some(monitor) = app.monitor() {
         monitor.refresh();
     }
+}
+
+#[tauri::command]
+pub fn get_recent_alerts(app: State<'_, App>) -> Vec<ShownAlert> {
+    let alerts = app.monitor().map(|m| m.recent_alerts()).unwrap_or_default();
+    alerts.into_iter().map(ShownAlert::from).collect()
 }
 
 #[tauri::command]

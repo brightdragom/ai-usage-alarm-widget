@@ -1,16 +1,18 @@
-import type { Connection, ConnectStep, HistorySeries, Settings, UsageSnapshot } from "./contract";
+import type { Connection, ConnectStep, HistorySeries, SentAlert, Settings, UsageSnapshot } from "./contract";
 
 /** 화면이 앱의 나머지 부분과 만나는 유일한 통로. 이름과 페이로드는 contracts/ipc.md를 따른다. */
 export interface Source {
   snapshots: () => Promise<UsageSnapshot[]>;
   history: (provider: string, spanSecs: number) => Promise<HistorySeries[]>;
   refresh: () => Promise<void>;
+  /** 최근에 보낸 알림. 새것이 앞에 온다. */
+  recentAlerts: () => Promise<SentAlert[]>;
   settings: () => Promise<Settings>;
   updateSettings: (settings: Settings) => Promise<Settings>;
   /** 키는 저장만 할 수 있고 다시 읽을 수 없다. */
   setApiKey: (provider: string, key: string) => Promise<Settings>;
   deleteApiKey: (provider: string) => Promise<Settings>;
-  /** 없으면 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 기다린다. */
+  /** 없거나 오래됐으면 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 기다린다. */
   connectTool: (provider: string) => Promise<void>;
   cancelConnectTool: (provider: string) => Promise<void>;
   /** 연결하는 중인 도구. */

@@ -9,6 +9,13 @@ const STEP_TEXT: Record<ConnectStep, string> = {
   signing_in: "열린 브라우저에서 로그인을 마쳐 주세요",
 };
 
+/** 버튼 한 번으로 해결할 수 있는 상태와 버튼의 이름. */
+const ACTIONS: Partial<Record<Reason, string>> = {
+  not_installed: "설치하고 로그인",
+  not_signed_in: "로그인",
+  cli_outdated: "업데이트",
+};
+
 interface ConnectProps {
   id: string;
   text: string;
@@ -19,12 +26,12 @@ interface ConnectProps {
   children?: ReactNode;
 }
 
-/** 터미널을 열지 않고 설치와 로그인을 끝낸다. 진행 상태는 앱이 갖고 있어 창을 닫았다 열어도 이어진다. */
+/** 터미널을 열지 않고 설치, 로그인, 업데이트를 끝낸다. 진행 상태는 앱이 갖고 있어 창을 닫았다 열어도 이어진다. */
 export function Connect({ id, text, reason, step, onStart, children }: ConnectProps) {
   const source = useSource();
   const [error, setError] = useState<string>();
   const name = providerName(id);
-  const label = reason === "not_installed" ? "설치하고 로그인" : "로그인";
+  const label = reason === null ? undefined : ACTIONS[reason];
   const run = (action: Promise<void>) => {
     setError(undefined);
     action.catch((failure: unknown) => setError(String(failure)));
@@ -42,7 +49,7 @@ export function Connect({ id, text, reason, step, onStart, children }: ConnectPr
           취소
         </button>
       ) : (
-        needsConnecting(reason) && (
+        label !== undefined && (
           <button type="button" className="text-button" aria-label={`${name} ${label}`} onClick={start}>
             {label}
           </button>
@@ -53,4 +60,7 @@ export function Connect({ id, text, reason, step, onStart, children }: ConnectPr
   );
 }
 
+/** 아직 연결하지 않았는지. */
 export const needsConnecting = (reason: Reason | null) => reason === "not_installed" || reason === "not_signed_in";
+
+export const hasAction = (reason: Reason | null) => reason !== null && reason in ACTIONS;

@@ -5,6 +5,7 @@ import { type Connection, LAYOUTS, PHONE_APPS, POLL_MINUTES, type Reason, RESET_
 import { API_IDS, nextStep, providerName, reasonText, TOOL_IDS } from "../usage/format";
 import { loadConnecting, loadSnapshots, useLive } from "../usage/live";
 import { PhoneSetup } from "./Phone";
+import { RecentAlerts } from "./RecentAlerts";
 
 const SIZE_TEXT = { small: "작게", medium: "보통", large: "크게" };
 const LAYOUT_TEXT = { vertical: "세로", horizontal: "가로" };
@@ -85,6 +86,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
           />
         )}
         {phone && <PhoneSetup settings={settings} />}
+        <RecentAlerts />
       </fieldset>
 
       <Tools settings={settings} set={set} />
@@ -153,6 +155,11 @@ function Tools({ settings, set }: { settings: Settings; set: (changes: Partial<S
             {state(id).reason === "not_installed" && (
               <span className="state">
                 {TOOL_MAKER[id]}의 공식 프로그램을 내려받아 이 컴퓨터에 설치한 뒤 브라우저에서 로그인합니다. 데스크톱 앱이 있어도 사용량을 읽으려면 필요합니다.
+              </span>
+            )}
+            {state(id).reason === "cli_outdated" && (
+              <span className="state">
+                사용량을 읽는 {TOOL_MAKER[id]}의 공식 프로그램이 오래된 버전입니다. 최신 버전을 내려받아 이 컴퓨터에 설치합니다. 몇 분 걸릴 수 있습니다.
               </span>
             )}
           </Connect>

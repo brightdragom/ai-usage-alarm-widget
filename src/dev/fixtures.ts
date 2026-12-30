@@ -1,4 +1,5 @@
-import type { HistoryPoint, HistorySeries, Settings, UsageSnapshot } from "../usage/contract";
+import recentAlerts from "../../contracts/examples/recent-alerts.json";
+import type { HistoryPoint, HistorySeries, SentAlert, Settings, UsageSnapshot } from "../usage/contract";
 import type { Source } from "../usage/source";
 
 interface Fixture {
@@ -83,6 +84,7 @@ export function devSource(snapshots: UsageSnapshot[], settings: Settings = devSe
     snapshots: async () => snapshots,
     history: async (provider, span) => snapshots.filter((s) => s.provider === provider).flatMap((s) => fakeHistory(s, span)),
     refresh: async () => undefined,
+    recentAlerts: async () => recentAlerts as SentAlert[],
     settings: async () => settings,
     updateSettings: async (next) => next,
     setApiKey: async (provider) => ({ ...settings, apiBudgets: { ...settings.apiBudgets, [provider]: null } }),

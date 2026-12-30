@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::{env, fs, io};
+use std::{env, fs, io, iter};
 
 use crate::api;
 use crate::locate::Locator;
@@ -59,7 +59,7 @@ impl Config {
         Ok(Self {
             programs: Vec::new(),
             data_dir,
-            // agy는 시작할 때 네트워크를 여러 번 거쳐 느릴 수 있다.
+            // 도구가 시작할 때 네트워크를 여러 번 거쳐 느릴 수 있다.
             timeout: Duration::from_secs(60),
             now: unix_now,
             budgets: Vec::new(),
@@ -93,17 +93,24 @@ impl Config {
         )
     }
 
-    pub(crate) fn program(&self, provider: Provider) -> Option<PathBuf> {
-        let name = match provider {
-            Provider::ClaudeCode => "claude",
-            Provider::Codex => "codex",
-            Provider::OpenAiApi | Provider::ClaudeApi => return None,
-        };
+    /// 사용자가 직접 지정한 실행 파일.
+    pub(crate) fn chosen_program(&self, provider: Provider) -> Option<&Path> {
         self.programs
             .iter()
             .find(|(configured, _)| *configured == provider)
-            .map(|(_, path)| path.clone())
-            .or_else(|| self.locator.find(name))
+            .map(|(_, path)| path.as_path())
+    }
+
+    /// 조회해 볼 실행 파일. 사용자가 지정했으면 그것만 쓴다.
+    fn candidates(&self, provider: Provider) -> Box<dyn Iterator<Item = PathBuf> + '_> {
+        if let Some(path) = self.chosen_program(provider) {
+            return Box::new(iter::once(path.to_owned()));
+        }
+        match provider {
+            Provider::ClaudeCode => Box::new(self.locator.candidates("claude")),
+            Provider::Codex => Box::new(self.locator.candidates("codex")),
+            Provider::OpenAiApi | Provider::ClaudeApi => Box::new(iter::empty()),
+        }
     }
 
     fn spawn(
@@ -153,6 +160,15 @@ pub fn collect(config: &Config, provider: Provider) -> UsageSnapshot {
         .unwrap_or_else(|_| crashed(provider))
 }
 
+/// 조회에 쓴 실행 파일도 함께 돌려준다. 설치하지 않았으면 없다.
+pub(crate) fn collect_with_program(
+    config: &Config,
+    provider: Provider,
+) -> (Option<PathBuf>, UsageSnapshot) {
+    thread::scope(|scope| scope.spawn(|| poll_tool(config, provider)).join())
+        .unwrap_or_else(|_| (None, crashed(provider)))
+}
+
 fn crashed(provider: Provider) -> UsageSnapshot {
     failed(provider, Reason::PollFailed)
 }
@@ -161,15 +177,30 @@ fn poll(config: &Config, provider: Provider) -> UsageSnapshot {
     if provider.is_api() {
         return poll_api(config, provider);
     }
-    let Some(program) = config.program(provider) else {
-        return failed(provider, Reason::NotInstalled);
-    };
-    match provider {
-        Provider::ClaudeCode => poll_claude_code(config, &program),
-        Provider::Codex => poll_codex(config, &program),
-        Provider::OpenAiApi | Provider::ClaudeApi => return poll_api(config, provider),
+    poll_tool(config, provider).1
+}
+
+/// 먼저 찾은 것이 너무 오래된 버전이거나 실행되지 않으면 다음 것으로 조회한다.
+/// 공식 설치 프로그램은 npm이나 Homebrew로 설치한 예전 것을 지우지 않아, 새로 설치해도 예전 것이 먼저 잡힐 수 있다.
+fn poll_tool(config: &Config, provider: Provider) -> (Option<PathBuf>, UsageSnapshot) {
+    let mut unusable = None;
+    for program in config.candidates(provider) {
+        let result = match provider {
+            Provider::ClaudeCode => poll_claude_code(config, &program),
+            Provider::Codex => poll_codex(config, &program),
+            Provider::OpenAiApi | Provider::ClaudeApi => break,
+        };
+        let snapshot = result.unwrap_or_else(|error| failed(provider, reason(error)));
+        let usable = !snapshot
+            .reason
+            .is_some_and(|reason| reason.needs_install() || reason == Reason::PermissionDenied);
+        if !usable {
+            unusable.get_or_insert((Some(program), snapshot));
+        } else {
+            return (Some(program), snapshot);
+        }
     }
-    .unwrap_or_else(|error| failed(provider, reason(error)))
+    unusable.unwrap_or_else(|| (None, failed(provider, Reason::NotInstalled)))
 }
 
 fn failed(provider: Provider, reason: Reason) -> UsageSnapshot {
@@ -228,10 +259,11 @@ fn poll_claude_code(config: &Config, program: &Path) -> Result<UsageSnapshot, Pr
     ))
 }
 
-/// 필요한 명령이나 옵션이 없던 버전과 그 밖의 실패를 구분한다.
+/// 새로 설치하면 해결되는 실패와 그 밖의 실패를 구분한다.
 fn unparsed_reason(output: &Output) -> Reason {
     let stderr = output.stderr.to_lowercase();
-    if stderr.contains("unknown option") || stderr.contains("unknown command") {
+    if output.not_started || stderr.contains("unknown option") || stderr.contains("unknown command")
+    {
         Reason::CliOutdated
     } else if output.success {
         Reason::ParseFailed
@@ -394,6 +426,50 @@ mod tests {
                echo "error: unknown option '--safe-mode'" >&2; exit 1"#
             ),
         );
+        assert_eq!(
+            bench.reason(Provider::ClaudeCode),
+            Some(Reason::CliOutdated)
+        );
+    }
+
+    #[test]
+    fn a_newer_copy_is_used_when_the_first_one_is_outdated() {
+        let mut bench = Bench::new();
+        bench.install(
+            "claude",
+            r#"touch old-called; echo "error: unknown command 'auth'" >&2; exit 1"#,
+        );
+        let old = bench.dir.path().join("claude");
+        let newer = tempfile::tempdir().unwrap();
+        let path = newer.path().join("claude");
+        fs::write(&path, "#!/bin/sh\necho '{\"loggedIn\":false}'; exit 1\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        bench.config.locator = Locator::with_dirs(&[bench.dir.path(), newer.path()]);
+
+        let (program, snapshot) = collect_with_program(&bench.config, Provider::ClaudeCode);
+        assert_eq!(snapshot.reason, Some(Reason::NotSignedIn));
+        assert_eq!(program, Some(path));
+
+        // npm으로 설치한 뒤 Node를 지웠거나, 실행할 권한이 없는 경우.
+        let bash = |script: &str| fs::write(&old, script).unwrap();
+        for broken in ["#!/usr/bin/env no-such-node\n", "#!/etc/hosts\n"] {
+            bash(broken);
+            assert_eq!(
+                bench.reason(Provider::ClaudeCode),
+                Some(Reason::NotSignedIn),
+                "{broken}"
+            );
+        }
+        bash("#!/usr/bin/env no-such-node\n");
+        fs::remove_file(newer.path().join("claude")).unwrap();
+        assert_eq!(
+            bench.reason(Provider::ClaudeCode),
+            Some(Reason::CliOutdated),
+            "새로 설치하면 해결된다"
+        );
+
+        // 사용자가 지정한 것은 오래됐어도 다른 것으로 바꾸지 않는다.
+        bench.config.programs = vec![(Provider::ClaudeCode, old)];
         assert_eq!(
             bench.reason(Provider::ClaudeCode),
             Some(Reason::CliOutdated)

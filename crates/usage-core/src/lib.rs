@@ -18,6 +18,7 @@ mod phone;
 mod placement;
 mod process;
 mod provider;
+mod recent;
 mod schedule;
 pub mod secret;
 mod settings;
@@ -35,6 +36,7 @@ pub use monitor::{Event, Monitor};
 pub use phone::telegram::{Bot as TelegramBot, SECRET as TELEGRAM_SECRET, link as telegram_link};
 pub use placement::{Area, Position, Screen, WindowSize, beside, describe, place};
 pub use provider::{Provider, claude_code, codex, spend};
+pub use recent::{PhoneStatus, SentAlert};
 pub use secret::ApiKey;
 pub use settings::{Layout, PhoneApp, ResetAlerts, Settings, Theme, WidgetSize};
 pub use snapshot::{

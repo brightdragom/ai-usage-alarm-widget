@@ -45,6 +45,8 @@ scripts/linux-shell/run.sh check          # Linux 서버: 컨테이너에서 src
 scripts/linux-shell/run.sh smoke 폴더     # Linux 서버: 앱을 가상 화면에서 끝까지 돌려 보고 스크린샷
 ```
 
+- GitHub의 시험(`ci.yml`)은 PR을 올리거나 병합해도 돌지 않는다. 무료 제공량 안에서 쓰려고 새 버전을 내보낼 때만 손으로 실행한다.
+  그래서 PR을 올리기 전에 전체 검사를 직접 돌리고, Windows에서 확인하지 못한 변경이면 PR에 그렇게 적는다.
 - `SKIP`은 통과가 아니다. 완료를 보고할 때 건너뛴 항목을 그대로 밝힌다.
 - 창 투명도, 항상 위, 트레이, 자동 시작은 Linux에서 확인할 수 없다. Windows나 macOS 실기기에서 본 것만 "확인함"이라고 쓴다.
 

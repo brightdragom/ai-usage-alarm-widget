@@ -37,6 +37,9 @@ test("사용률이 그대로인데 리셋 시각만 밀리면 리셋이 아니�
   // 예고된 시각이 지났는데도 줄지 않은 경우.
   const overdue = build([point(10, 100, NOW - 7 * 60), point(5, 100, NOW + week)]);
   expect([overdue.segments.length, overdue.resets]).toEqual([1, []]);
+  // 예고된 시각이 지나고 조금만 준 경우.
+  const slightly = build([point(10, 85, NOW - 7 * 60), point(5, 84, NOW + week)]);
+  expect([slightly.segments.length, slightly.resets]).toEqual([1, []]);
   // 조회할 때마다 밀리는 경우. 조금 줄어든 것도 리셋은 아니다.
   const sliding = build([10, 5, 0].map((ago) => point(ago, 40 + ago, NOW - ago * 60 + week)));
   expect([sliding.segments.length, sliding.resets]).toEqual([1, []]);

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::collect::{Config, collect};
+use crate::collect::{Config, collect_with_program};
 use crate::process::{Cleanup, ProcessError};
 use crate::provider::Provider;
 use crate::snapshot::Reason;
@@ -31,7 +31,9 @@ pub enum ConnectStep {
 pub enum ConnectError {
     Busy,
     WrongPath,
+    OldPath,
     Install,
+    StillOutdated,
     SignIn,
     TimedOut,
 }
@@ -43,7 +45,13 @@ impl fmt::Display for ConnectError {
             Self::WrongPath => {
                 "직접 지정한 경로에 실행 파일이 없습니다. 경로를 지우고 다시 시도하세요"
             }
+            Self::OldPath => {
+                "직접 지정한 실행 파일이 오래된 버전입니다. 경로를 지우고 다시 시도하세요"
+            }
             Self::Install => "설치하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요",
+            Self::StillOutdated => {
+                "업데이트했지만 사용량을 읽지 못했습니다. 위젯을 새 버전으로 바꿔 보세요"
+            }
             Self::SignIn => "로그인을 마치지 못했습니다. 다시 시도하세요",
             Self::TimedOut => "너무 오래 걸려 멈췄습니다. 다시 시도하세요",
         })
@@ -52,7 +60,7 @@ impl fmt::Display for ConnectError {
 
 impl std::error::Error for ConnectError {}
 
-/// 없으면 설치하고, 로그인하지 않았으면 로그인하게 한다. 사용자가 취소해도 `Ok`다.
+/// 없거나 너무 오래됐으면 설치하고, 로그인하지 않았으면 로그인하게 한다. 사용자가 취소해도 `Ok`다.
 pub(crate) fn connect(
     config: &Config,
     provider: Provider,
@@ -60,20 +68,30 @@ pub(crate) fn connect(
     on_step: impl Fn(ConnectStep),
 ) -> Result<(), ConnectError> {
     on_step(ConnectStep::Checking);
-    if config.program(provider).is_none() {
+    let mut found = collect_with_program(config, provider);
+    if let Some(reason) = found.1.reason.filter(|reason| reason.needs_install()) {
+        // 새로 설치해도 지정한 파일은 바뀌지 않는다.
+        if config.chosen_program(provider).is_some() {
+            return Err(match reason {
+                Reason::CliOutdated => ConnectError::OldPath,
+                _ => ConnectError::WrongPath,
+            });
+        }
         on_step(ConnectStep::Installing);
         if !install(config, provider, cancelled)? {
             return Ok(());
         }
         on_step(ConnectStep::Checking);
+        found = collect_with_program(config, provider);
     }
-    let program = config.program(provider).ok_or(ConnectError::Install)?;
-    match collect(config, provider).reason {
-        Some(Reason::NotSignedIn) => {
+    let (program, snapshot) = found;
+    match (snapshot.reason, program) {
+        (Some(Reason::NotSignedIn), Some(program)) => {
             on_step(ConnectStep::SigningIn);
             sign_in(config, provider, &program, cancelled)
         }
-        Some(Reason::NotInstalled) => Err(ConnectError::WrongPath),
+        (Some(Reason::NotInstalled), _) => Err(ConnectError::Install),
+        (Some(Reason::CliOutdated), _) => Err(ConnectError::StillOutdated),
         _ => Ok(()),
     }
 }
@@ -171,6 +189,7 @@ fn sign_in(
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use crate::collect::collect;
     use crate::locate::Locator;
     use std::cell::RefCell;
     use std::fs;
@@ -250,6 +269,36 @@ mod tests {
     }
 
     #[test]
+    fn updates_an_outdated_tool() {
+        use ConnectStep::{Checking, Installing};
+        const OUTDATED: &str = r#"echo "error: unknown command 'auth'" >&2; exit 1"#;
+        let mut bench = Bench::new();
+        let go = AtomicBool::new(false);
+        bench.script("claude", OUTDATED);
+        bench.script("install.sh", "exit 0");
+        assert_eq!(bench.connect(&go), Err(ConnectError::StillOutdated));
+
+        // npm으로 설치한 예전 것은 그대로 남고, 새것은 뒤에 찾는 폴더에 생긴다.
+        fs::create_dir(bench.dir.path().join("new")).unwrap();
+        bench.script("download", "exit 0");
+        bench.script("install.sh", "mv download new/claude");
+        let new = bench.dir.path().join("new");
+        bench.config.locator = Locator::with_dirs(&[bench.dir.path(), &new]);
+        assert_eq!(bench.connect(&go), Ok(()));
+        assert_eq!(*bench.steps.borrow(), [Checking, Installing, Checking]);
+        assert!(bench.has("claude") && bench.has("new/claude"));
+
+        let old = bench.dir.path().join("claude");
+        bench.config.programs = vec![(Provider::ClaudeCode, old)];
+        assert_eq!(bench.connect(&go), Err(ConnectError::OldPath));
+        assert_eq!(
+            *bench.steps.borrow(),
+            [Checking],
+            "지정한 파일은 설치로 바뀌지 않음"
+        );
+    }
+
+    #[test]
     fn failures_say_what_to_do() {
         let mut bench = Bench::new();
         let go = AtomicBool::new(false);
@@ -310,7 +359,8 @@ mod tests {
         let mut config = Config::from_env().unwrap();
         config.data_dir = home.join("data");
         for provider in Provider::TOOLS {
-            assert_eq!(config.program(provider), None, "이미 설치되어 있음");
+            let (program, _) = collect_with_program(&config, provider);
+            assert_eq!(program, None, "이미 설치되어 있음");
             let installed = install(&config, provider, &AtomicBool::new(false));
             assert_eq!(installed, Ok(true), "{provider:?}");
             let reason = collect(&config, provider).reason;

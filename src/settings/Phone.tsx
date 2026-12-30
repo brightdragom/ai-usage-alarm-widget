@@ -12,7 +12,7 @@ export function PhoneSetup({ settings }: { settings: Settings }) {
   return (
     <div className="phone">
       {settings.telegramBot === null ? <TelegramConnect /> : <Telegram bot={settings.telegramBot} />}
-      <p>초기화될 때 컴퓨터와 위젯이 켜져 있어야 바로 옵니다. 꺼져 있었으면 다시 켠 뒤에 옵니다.</p>
+      <p>초기화될 때 컴퓨터와 위젯이 켜져 있어야 바로 옵니다. 초기화되고 한 시간이 지난 뒤에 켜면 휴대폰으로는 오지 않습니다.</p>
     </div>
   );
 }

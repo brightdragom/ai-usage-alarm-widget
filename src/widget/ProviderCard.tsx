@@ -1,10 +1,10 @@
 import { useCallback, useState } from "react";
 import { useClock } from "../usage/clock";
-import { Connect, needsConnecting } from "../usage/Connect";
+import { Connect, hasAction } from "../usage/Connect";
 import type { ConnectStep, Size, UsageSnapshot, UsageWindow } from "../usage/contract";
 import { ageText, creditsText, nextStep, providerName, reasonText, TOOL_ACCOUNT } from "../usage/format";
 import { useLive } from "../usage/live";
-import { activeWindows, tightest } from "../usage/severity";
+import { activeWindows, shortest, tightest } from "../usage/severity";
 import type { Source } from "../usage/source";
 import { TrendChart } from "./TrendChart";
 import { trendSpan } from "./trend";
@@ -26,9 +26,10 @@ export function ProviderCard({ snapshot, size, connecting, onConnect, collapsed,
   const name = providerName(provider);
   const step = reason === null ? null : nextStep(provider, reason);
   const spending = creditsText(snapshot);
-  const tight = tightest(windows);
+  // 하나만 보이는 작은 크기에서는 도구끼리 견줄 수 있게 같은 기간의 한도를 보여준다.
+  const main = size === "small" ? shortest(windows) : tightest(windows);
   const account = TOOL_ACCOUNT[provider];
-  const connect = account !== undefined && (connecting !== undefined || needsConnecting(reason));
+  const connect = account !== undefined && (connecting !== undefined || hasAction(reason));
 
   return (
     <section className={`card ${status}`} aria-label={name}>
@@ -39,10 +40,10 @@ export function ProviderCard({ snapshot, size, connecting, onConnect, collapsed,
         <span className="aside">
           {/* 작은 크기에서는 최신 값의 측정 시각 대신 리셋까지 남은 시간을 보여준다. 오래된 값은 어느 크기에서든 알린다. */}
           {size === "small" && status === "ok"
-            ? tight?.resetsAt && <Countdown resetsAt={tight.resetsAt} />
+            ? main?.resetsAt && <Countdown resetsAt={main.resetsAt} />
             : observedAt !== null && <Age observedAt={observedAt} />}
         </span>
-        {size !== "small" && tight && (
+        {size !== "small" && main && (
           <button
             type="button"
             className="icon toggle"
@@ -68,15 +69,15 @@ export function ProviderCard({ snapshot, size, connecting, onConnect, collapsed,
           {step !== null && <span className="step">{step}</span>}
         </p>
       )}
-      {size === "small" && tight && (
+      {size === "small" && main && (
         <div className="window">
-          <UsageRow usageWindow={tight} countdown={false} />
+          <UsageRow usageWindow={main} countdown={false} />
         </div>
       )}
       {size !== "small" && collapsed && windows.map((window) => <DetailedWindow key={window.id} window={window} />)}
-      {size === "medium" && !collapsed && tight && <SelectableWindows snapshot={snapshot} windows={windows} initial={tight.id} />}
+      {size === "medium" && !collapsed && main && <SelectableWindows snapshot={snapshot} windows={windows} initial={main.id} />}
       {size === "large" && !collapsed && windows.map((window) => <DetailedWindow key={window.id} snapshot={snapshot} window={window} />)}
-      {(size !== "small" || !tight) && spending !== "" && <p className="credits">{spending}</p>}
+      {(size !== "small" || !main) && spending !== "" && <p className="credits">{spending}</p>}
     </section>
   );
 }
