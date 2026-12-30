@@ -87,7 +87,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
           disabled={settings.resetAlerts === "off"}
           onChange={(phoneAlerts) => set({ phoneAlerts })}
         />
-        <p>텔레그램이나 ntfy로 보냅니다. 도구 이름과 사용률은 보내지 않습니다.</p>
+        <p>텔레그램이나 ntfy로 보냅니다. 텔레그램에는 초기화된 도구의 이름도 보내고, 봇에게 물으면 사용량을 답합니다.</p>
         {phone && (
           <Choice
             label="휴대폰에서 받을 앱"

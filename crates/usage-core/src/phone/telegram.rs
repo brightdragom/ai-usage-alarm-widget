@@ -2,11 +2,14 @@
 //!
 //! 봇은 메시지를 예약할 수 없다(<https://core.telegram.org/method/messages.sendMessage>, 2026-12-30 확인).
 //! 그래서 초기화된 것을 앱이 확인한 뒤에 보낸다.
+//!
+//! 봇에게 온 메시지는 한 프로그램만 받을 수 있다. 같은 봇을 다른 컴퓨터에서도 연결하면 나중에 기다린 쪽이 받고,
+//! 먼저 기다리던 쪽은 409로 끊긴다(<https://github.com/tdlib/telegram-bot-api>의 `abort_long_poll`, 2026-12-31 확인).
 
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::api;
 use crate::secret::ApiKey;
@@ -18,7 +21,11 @@ const DEFAULT_BASE: &str = "https://api.telegram.org";
 const MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 /// 새 메시지가 없으면 서버가 이만큼 기다렸다가 답한다.
 const LONG_POLL_SECS: &str = "2";
-const HELLO_TEXT: &str = "AI Usage Widget과 연결했습니다. 한도가 초기화되면 여기로 알려 드립니다";
+const HELLO_TEXT: &str = "AI Usage Widget과 연결했습니다. 한도가 초기화되면 여기로 알려 드립니다. /usage를 보내면 지금 사용량을 답합니다";
+/// 질문을 기다릴 때 한 번에 이만큼 기다린다. 연결을 해제해도 이만큼은 요청이 남아 있을 수 있다.
+const LISTEN_SECS: u64 = 25;
+/// 봇과의 대화에서 메뉴로 보이는 명령.
+const COMMANDS: &str = r#"[{"command":"usage","description":"지금 사용량 보기"},{"command":"refresh","description":"새로 조회해서 보기"}]"#;
 
 /// 토큰을 확인한 봇.
 #[derive(Debug)]
@@ -41,6 +48,7 @@ struct Me {
 
 #[derive(Deserialize)]
 struct Update {
+    update_id: i64,
     message: Option<Message>,
 }
 
@@ -48,6 +56,7 @@ struct Update {
 struct Message {
     from: Option<Sender>,
     chat: Chat,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,12 +133,107 @@ pub(crate) fn send(
     text: &str,
     timeout: Duration,
 ) -> Result<(), String> {
-    let (token, chat) = secret
+    let (token, chat) = split(secret)?;
+    let message = [("chat_id", chat), ("text", text)];
+    call::<IgnoredAny>(base, token, "sendMessage", &message, timeout).map(|_| ())
+}
+
+/// 사용자가 봇에게 물은 것.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Question {
+    Usage,
+    Refresh,
+    /// 모르는 말이면 쓸 수 있는 명령을 알려준다.
+    Help,
+}
+
+impl Question {
+    fn new(text: &str) -> Self {
+        let word = text.split_whitespace().next().unwrap_or_default();
+        // 그룹에서 고른 명령에는 `/usage@my_usage_bot`처럼 봇의 아이디가 붙는다.
+        let word = word.split('@').next().unwrap_or_default();
+        match word.to_ascii_lowercase().as_str() {
+            "/usage" | "사용량" => Self::Usage,
+            "/refresh" | "새로고침" => Self::Refresh,
+            _ => Self::Help,
+        }
+    }
+}
+
+/// 연결한 대화에서 온 질문을 기다린다. 다른 사람이 봇에게 건 말은 버린다.
+pub(crate) struct Listener {
+    base: Option<String>,
+    secret: ApiKey,
+    /// 다음에 받을 메시지의 번호. 아직 한 번도 받지 않았으면 `None`.
+    offset: Option<i64>,
+}
+
+impl Listener {
+    pub fn new(base: Option<String>, secret: ApiKey) -> Self {
+        Self {
+            base,
+            secret,
+            offset: None,
+        }
+    }
+
+    /// 질문이 오거나 `LISTEN_SECS`가 지날 때까지 기다린다. 여러 개가 와 있으면 마지막 것만 돌려준다.
+    pub fn wait(&mut self, timeout: Duration) -> Result<Option<Question>, String> {
+        let base = self.base.as_deref();
+        let (token, chat) = split(&self.secret)?;
+        let Some(offset) = self.offset else {
+            // 꺼져 있던 동안 온 질문에 이제 답하면 뜬금없다. 마지막 것까지 받은 것으로 치고 버린다.
+            let last: Vec<Update> = call(base, token, "getUpdates", &[("offset", "-1")], timeout)?;
+            self.offset = Some(last.last().map_or(0, |update| update.update_id + 1));
+            let scope = format!(r#"{{"type":"chat","chat_id":{chat}}}"#);
+            let commands = [("commands", COMMANDS), ("scope", &scope)];
+            // 메뉴가 없어도 직접 입력하면 된다.
+            let _ = call::<IgnoredAny>(base, token, "setMyCommands", &commands, timeout);
+            return Ok(None);
+        };
+        let fields = [
+            ("offset", &*offset.to_string()),
+            ("timeout", &*LISTEN_SECS.to_string()),
+            ("allowed_updates", r#"["message"]"#),
+        ];
+        let timeout = timeout + Duration::from_secs(LISTEN_SECS);
+        let updates: Vec<Update> = call(base, token, "getUpdates", &fields, timeout)?;
+        let mut question = None;
+        for update in updates {
+            if update.update_id < offset {
+                continue;
+            }
+            self.offset = self.offset.max(Some(update.update_id + 1));
+            if let Some(message) = update.message
+                && message.chat.kind == "private"
+                && message.chat.id.to_string() == chat
+            {
+                question = Some(Question::new(&message.text.unwrap_or_default()));
+            }
+        }
+        Ok(question)
+    }
+
+    pub fn answer(&self, text: &str, timeout: Duration) -> Result<(), String> {
+        send(self.base.as_deref(), &self.secret, text, timeout)
+    }
+
+    /// 답이 늦어질 때 "입력 중"으로 보이게 한다. 5초쯤 지나면 사라진다.
+    pub fn show_typing(&self, timeout: Duration) {
+        if let Ok((token, chat)) = split(&self.secret) {
+            let fields = [("chat_id", chat), ("action", "typing")];
+            let base = self.base.as_deref();
+            let _ = call::<IgnoredAny>(base, token, "sendChatAction", &fields, timeout);
+        }
+    }
+}
+
+/// 토큰과 대화 번호.
+fn split(secret: &ApiKey) -> Result<(&str, &str), &'static str> {
+    secret
         .expose()
         .split_once('/')
-        .ok_or("저장한 토큰이 깨졌습니다. 연결을 해제하고 다시 연결해 주세요")?;
-    let message = [("chat_id", chat), ("text", text)];
-    call::<serde::de::IgnoredAny>(base, token, "sendMessage", &message, timeout).map(|_| ())
+        .ok_or("저장한 토큰이 깨졌습니다. 연결을 해제하고 다시 연결해 주세요")
 }
 
 /// 주소에 토큰이 들어 있으므로 연결 오류의 내용은 보여주지도 남기지도 않는다.
@@ -151,7 +255,7 @@ fn call<T: DeserializeOwned>(
         403 => {
             return Err("봇이 차단되어 있습니다. 텔레그램에서 봇의 차단을 해제해 주세요".into());
         }
-        409 => return Err("다른 프로그램이 쓰는 봇입니다. 새 봇을 만들어 주세요".into()),
+        409 => return Err("다른 컴퓨터나 프로그램이 쓰는 봇입니다. 새 봇을 만들어 주세요".into()),
         429 => return Err("텔레그램에 너무 자주 요청했습니다. 잠시 뒤에 다시 해 주세요".into()),
         status => return Err(format!("텔레그램이 거절했습니다 ({status})")),
     }
@@ -165,8 +269,11 @@ fn call<T: DeserializeOwned>(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::mpsc::{self, Receiver};
+    use std::sync::{Arc, Mutex};
+
     use super::*;
-    use crate::api::tests::server;
+    use crate::api::tests::{serve, server};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
     pub(crate) const TOKEN: &str = "123456:test-token_test-token_test-token";
@@ -176,10 +283,64 @@ pub(crate) mod tests {
         ("200 OK", body.to_owned())
     }
 
-    fn message(id: i64, kind: &str, is_bot: bool) -> String {
+    /// 번호가 `{n}`인 메시지. 받는 서버가 번호를 채운다.
+    pub(crate) fn message(id: i64, kind: &str, text: &str) -> String {
+        let is_bot = id == BOT;
         format!(
-            r#"{{"update_id":1,"message":{{"message_id":1,"from":{{"id":{id},"is_bot":{is_bot},"first_name":"이름"}},"chat":{{"id":{id},"type":"{kind}"}},"date":1,"text":"/start"}}}}"#
+            r#"{{"update_id":{{n}},"message":{{"message_id":1,"from":{{"id":{id},"is_bot":{is_bot},"first_name":"이름"}},"chat":{{"id":{id},"type":"{kind}"}},"date":1,"text":"{text}"}}}}"#
         )
+    }
+
+    const BOT: i64 = 8;
+
+    fn started(id: i64, kind: &str) -> String {
+        message(id, kind, "/start").replace("{n}", "1")
+    }
+
+    /// 봇 서버를 흉내 낸다. `asked`에 넣은 메시지를 봇에게 주고, 봇이 보낸 것만 돌려준다.
+    /// 보낸 것에는 `statuses`의 차례대로 답한다.
+    pub(crate) fn bot(
+        statuses: Vec<&'static str>,
+        asked: Arc<Mutex<Vec<String>>>,
+    ) -> (String, Receiver<String>) {
+        let mut statuses = statuses.into_iter();
+        let (sender, requests) = mpsc::channel();
+        let mut number = 0;
+        let base = serve(move |request| {
+            if request.contains("/getUpdates ") {
+                let messages = std::mem::take(&mut *asked.lock().unwrap());
+                let numbered = messages.iter().map(|message| {
+                    number += 1;
+                    message.replace("{n}", &number.to_string())
+                });
+                let updates = numbered.collect::<Vec<_>>().join(",");
+                return Some(ok(&format!(r#"{{"ok":true,"result":[{updates}]}}"#)));
+            }
+            if !request.contains("/setMyCommands ") {
+                sender.send(decoded(&request)).unwrap();
+                let body = r#"{"ok":true,"result":{}}"#.to_owned();
+                return Some((statuses.next()?, body));
+            }
+            Some(ok(r#"{"ok":true,"result":true}"#))
+        });
+        (base, requests)
+    }
+
+    fn decoded(form: &str) -> String {
+        let mut bytes = Vec::new();
+        let mut rest = form.as_bytes();
+        while let Some((first, after)) = rest.split_first() {
+            let hex = after.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
+            let byte = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            if let (b'%', Some(byte)) = (first, byte) {
+                bytes.push(byte);
+                rest = &after[2..];
+            } else {
+                bytes.push(if *first == b'+' { b' ' } else { *first });
+                rest = after;
+            }
+        }
+        String::from_utf8(bytes).unwrap()
     }
 
     #[test]
@@ -202,7 +363,7 @@ pub(crate) mod tests {
 
     #[test]
     fn waits_until_someone_talks_to_the_bot() {
-        let group = message(-5, "group", false);
+        let group = started(-5, "group");
         let other = r#"{"update_id":2,"my_chat_member":{}}"#;
         let updates = format!(r#"{{"ok":true,"result":[{group},{other}]}}"#);
         let (base, requests) = server(vec![ok(ME), ok(&updates)]);
@@ -226,9 +387,9 @@ pub(crate) mod tests {
     #[test]
     fn greets_the_last_person_and_can_send_again() {
         let (stranger, bot, user) = (
-            message(7, "private", false),
-            message(8, "private", true),
-            message(42, "private", false),
+            started(7, "private"),
+            started(BOT, "private"),
+            started(42, "private"),
         );
         let updates = format!(r#"{{"ok":true,"result":[{stranger},{user},{bot}]}}"#);
         let sent = ok(r#"{"ok":true,"result":{"message_id":2}}"#);
@@ -250,11 +411,64 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_the_last_new_question_from_the_connected_chat_counts() {
+        let updates = |messages: &[(i64, String)]| {
+            let numbered = messages
+                .iter()
+                .map(|(number, message)| message.replace("{n}", &number.to_string()));
+            let updates = numbered.collect::<Vec<_>>().join(",");
+            ok(&format!(r#"{{"ok":true,"result":[{updates}]}}"#))
+        };
+        let from = |id, text| message(id, "private", text);
+        let (base, requests) = server(vec![
+            // 꺼져 있던 동안 온 질문.
+            updates(&[(10, from(42, "/usage"))]),
+            ok(r#"{"ok":true,"result":true}"#),
+            updates(&[
+                (10, from(42, "/refresh")),
+                (11, from(42, "/usage")),
+                (12, message(42, "group", "/refresh")),
+                (13, from(7, "/refresh")),
+            ]),
+            updates(&[(14, from(7, "/usage"))]),
+            updates(&[(15, from(42, "/refresh")), (16, from(42, "안녕"))]),
+        ]);
+        let secret = ApiKey::parse(&format!("{TOKEN}/42")).unwrap();
+        let mut listener = Listener::new(Some(base), secret);
+        let mut wait = || listener.wait(TIMEOUT).unwrap();
+        assert_eq!(wait(), None);
+        assert_eq!(wait(), Some(Question::Usage));
+        assert_eq!(wait(), None);
+        assert_eq!(wait(), Some(Question::Help));
+
+        let sent: Vec<_> = requests
+            .iter()
+            .take(5)
+            .map(|request| decoded(request.split_once("\n\n").unwrap().1))
+            .collect();
+        assert_eq!(sent[0], "offset=-1");
+        assert!(sent[1].ends_with(r#"&scope={"type":"chat","chat_id":42}"#));
+        let commands = sent[1].split('&').next().unwrap();
+        let commands = commands.strip_prefix("commands=").unwrap();
+        let commands: Vec<serde_json::Value> = serde_json::from_str(commands).unwrap();
+        for command in &commands {
+            let text = format!("/{}@my_usage_bot", command["command"].as_str().unwrap());
+            assert_ne!(Question::new(&text), Question::Help, "{text}");
+        }
+        for (request, offset) in sent[2..].iter().zip([11, 14, 15]) {
+            let expected = format!(r#"offset={offset}&timeout=25&allowed_updates=["message"]"#);
+            assert_eq!(*request, expected);
+        }
+        assert_eq!(Question::new("사용량 알려줘"), Question::Usage);
+        assert_eq!(Question::new(""), Question::Help);
+    }
+
+    #[test]
     fn a_refusal_says_what_to_do_without_the_token() {
         for (status, expected) in [
             ("401 Unauthorized", "토큰이 맞지 않습니다"),
             ("403 Forbidden", "차단"),
-            ("409 Conflict", "다른 프로그램"),
+            ("409 Conflict", "프로그램이 쓰는 봇"),
             ("500 Internal Server Error", "(500)"),
             ("200 OK", "이해하지 못했습니다"),
         ] {

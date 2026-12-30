@@ -463,6 +463,7 @@ test("텔레그램 봇을 연결하고, 시작을 누를 때까지 기다리고,
   await screen.findByText(/시작을 누르세요/);
   started = true;
   expect(await screen.findByText("@my_usage_bot에 연결되어 있습니다.", {}, { timeout: 3000 })).toBeTruthy();
+  expect(screen.getByText("/usage")).toBeTruthy();
   expect(connectTelegram).toHaveBeenLastCalledWith("test-token");
   expect(document.body.innerHTML).not.toContain("test-token");
   fireEvent.click(buttonNamed("시험 알림 보내기"));

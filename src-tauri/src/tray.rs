@@ -4,10 +4,10 @@ use jiff::tz::TimeZone;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
+use usage_core::words::{label, provider_name, time};
 use usage_core::{Reason, Status, UsageSnapshot, UsageWindow, log};
 
 use crate::app::{self, App};
-use crate::notify::time;
 use crate::{peek, window};
 
 const TRAY: &str = "main";
@@ -105,29 +105,6 @@ fn menu(app: &AppHandle, snapshots: &[UsageSnapshot]) -> tauri::Result<Menu<Wry>
         .separator()
         .text(QUIT, "종료")
         .build()
-}
-
-pub fn provider_name(id: &str) -> &str {
-    match id {
-        "claude-code" => "Claude Code",
-        "codex" => "ChatGPT · Codex",
-        "openai-api" => "OpenAI API",
-        "claude-api" => "Claude API",
-        other => other,
-    }
-}
-
-pub fn label(window: &UsageWindow) -> String {
-    let period = match window.window_minutes {
-        Some(minutes) if minutes >= 24 * 60 => format!("{}일", minutes / (24 * 60)),
-        Some(minutes) => format!("{}시간", minutes / 60),
-        None if window.id == "monthly_budget" => "월 예산".to_owned(),
-        None => "지출 한도".to_owned(),
-    };
-    match &window.group {
-        Some(group) => format!("{group} {period}"),
-        None => period,
-    }
 }
 
 /// 메뉴에 보여줄 도구별 한 줄. 설치하지 않은 도구는 뺀다.

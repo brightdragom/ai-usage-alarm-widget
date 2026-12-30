@@ -38,6 +38,16 @@ pub(crate) struct Recent {
     items: Vec<SentAlert>,
 }
 
+impl SentAlert {
+    /// 초기화된 시각. 모르면 알아챈 시각.
+    pub(crate) fn reset_at(&self) -> i64 {
+        match self.alert.kind {
+            AlertKind::Reset { at: Some(at), .. } => at.min(self.at),
+            _ => self.at,
+        }
+    }
+}
+
 impl Recent {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("recent-alerts.json");
@@ -47,7 +57,7 @@ impl Recent {
             .unwrap_or_default();
         let mut recent = Self { path, items };
         // 보내지 못한 소식은 앱을 끄면 잊는다.
-        recent.finish_sending(PhoneStatus::Failed);
+        recent.finish_sending(&recent.unsent(), PhoneStatus::Failed);
         recent
     }
 
@@ -60,6 +70,12 @@ impl Recent {
     pub fn push(&mut self, item: SentAlert) {
         self.items.push(item);
         self.items.drain(..self.items.len().saturating_sub(KEPT));
+    }
+
+    /// 휴대폰으로 아직 보내지 못한 소식.
+    pub fn unsent(&self) -> Vec<SentAlert> {
+        let sending = |item: &&SentAlert| item.phone == Some(PhoneStatus::Sending);
+        self.items.iter().filter(sending).cloned().collect()
     }
 
     /// 같은 때 초기화된 한도의 소식을 휴대폰으로 이미 보냈거나 보내는 중이면 그 상태.
@@ -76,10 +92,11 @@ impl Recent {
         })
     }
 
-    pub fn finish_sending(&mut self, status: PhoneStatus) {
+    /// 보내는 동안 새로 들어온 소식은 그대로 두게 끝난 것만 준다.
+    pub fn finish_sending(&mut self, finished: &[SentAlert], status: PhoneStatus) {
         let mut changed = false;
         for item in &mut self.items {
-            if item.phone == Some(PhoneStatus::Sending) {
+            if item.phone == Some(PhoneStatus::Sending) && finished.contains(item) {
                 item.phone = Some(status);
                 changed = true;
             }

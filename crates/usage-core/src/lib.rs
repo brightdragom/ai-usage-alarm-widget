@@ -26,6 +26,7 @@ mod settings;
 mod snapshot;
 mod statusline;
 mod tracker;
+pub mod words;
 
 pub use alerts::{Alert, AlertKind};
 pub use collect::{Config, collect, collect_all, data_dir, unix_now};

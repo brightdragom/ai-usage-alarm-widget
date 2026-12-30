@@ -30,7 +30,10 @@ function Ntfy({ topic }: { topic: string }) {
           <Test />
         </li>
       </ol>
-      <p>미리 예약하므로 컴퓨터가 꺼져 있어도 옵니다. 알림을 꺼도 이미 예약한 것은 올 수 있습니다. 채널 이름을 아는 사람은 이 알림을 볼 수 있습니다.</p>
+      <p>
+        미리 예약하므로 컴퓨터가 꺼져 있어도 옵니다. 알림을 꺼도 이미 예약한 것은 올 수 있습니다. 채널 이름을 아는 사람은 이 알림을 볼 수 있어 도구
+        이름은 넣지 않습니다.
+      </p>
     </div>
   );
 }
@@ -45,6 +48,9 @@ function Telegram({ bot }: { bot: string }) {
   return (
     <>
       <span>{`@${bot}에 연결되어 있습니다.`}</span>
+      <p>
+        봇에게 <code>/usage</code>를 보내면 지금 사용량을, <code>/refresh</code>를 보내면 새로 조회해서 답합니다. 나와의 대화에만 답합니다.
+      </p>
       <Test>
         <button type="button" onClick={disconnect}>
           텔레그램 연결 해제

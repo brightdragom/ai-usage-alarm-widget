@@ -45,23 +45,25 @@ cat > "$AI_USAGE_WIDGET_DATA_DIR/settings.json" <<JSON
 JSON
 
 # ntfy와 텔레그램 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
-# 봇에게 말을 건 것처럼 하려면 started 파일을 만든다.
+# 봇에게 말을 건 것처럼 하려면 started 파일을, 사용량을 물은 것처럼 하려면 asked 파일을 만든다.
 export AI_USAGE_WIDGET_PHONE_URL=http://127.0.0.1:18080
 node -e '
   require("http").createServer((request, response) => {
     let body = "";
     request.on("data", (part) => (body += part)).on("end", () => {
-      const fs = require("fs"), [log, started] = process.argv.slice(1), text = decodeURIComponent(body.replaceAll("+", " "));
+      const fs = require("fs"), [log, started, asked] = process.argv.slice(1), text = decodeURIComponent(body.replaceAll("+", " "));
       if (request.url.endsWith("/getMe")) return response.end(`{"ok":true,"result":{"username":"my_usage_bot"}}`);
       if (request.url.endsWith("/getUpdates")) {
-        const message = `{"update_id":1,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"}}}`;
-        return response.end(`{"ok":true,"result":[${fs.existsSync(started) ? message : ""}]}`);
+        const message = (id, text) => `{"update_id":${id},"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"text":"${text}"}}`;
+        const messages = [fs.existsSync(started) && message(1, "/start"), fs.existsSync(asked) && message(2, "/usage")];
+        return response.end(`{"ok":true,"result":[${messages.filter(Boolean)}]}`);
       }
+      if (request.url.endsWith("/setMyCommands")) return response.end(`{"ok":true,"result":true}`);
       fs.appendFileSync(log, `${request.method} ${request.url} ${request.headers.at ?? "now"} ${text}\n`);
       response.end(`{"ok":true,"result":{}}`);
     });
   }).listen(18080, "127.0.0.1");
-' "$work/phone" "$work/started" & phone=$!
+' "$work/phone" "$work/started" "$work/asked" & phone=$!
 # 브라우저를 대신해 열려고 한 주소를 적는다.
 mkdir "$work/browser" && printf '#!/bin/sh\necho "$1" >> "%s"\n' "$work/opened" > "$work/browser/xdg-open" && chmod +x "$work/browser/xdg-open"
 export PATH=$work/browser:$PATH
@@ -241,7 +243,10 @@ usage 100 18000 >/dev/null
 wait_for 3 grep -q '"claude-code/five_hour":{"used":100' "$AI_USAGE_WIDGET_DATA_DIR/alerts.json" || fail "다시 다 쓴 한도가 기록되지 않음"
 [ "$(wc -l < "$work/phone")" = 1 ] || { cat "$work/phone"; fail "초기화되기 전에 텔레그램으로 보냄"; }
 usage 2 36000 >/dev/null
-wait_for 5 grep -qxF "${hello}AI 사용 한도가 초기화됐습니다" "$work/phone" || { cat "$work/phone"; fail "초기화를 텔레그램으로 알리지 않음"; }
+wait_for 5 grep -qxF "${hello}Claude Code 5시간 한도가 초기화됐습니다" "$work/phone" || { cat "$work/phone"; fail "초기화를 텔레그램으로 알리지 않음"; }
 sleep 2
 [ "$(wc -l < "$work/phone")" = 2 ] || { cat "$work/phone"; fail "같은 초기화를 여러 번 알림"; }
+touch "$work/asked"
+wait_for 5 grep -qF "${hello}Claude Code · " "$work/phone" || { cat "$work/phone"; fail "사용량을 물어도 답하지 않음"; }
+grep -qE -- "^- 5시간: 사용 [0-9]+%" "$work/phone" || { cat "$work/phone"; fail "답한 사용량이 다름"; }
 echo "통과"
