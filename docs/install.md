@@ -13,9 +13,9 @@
 ## 1. 설치 파일 받기
 
 1. [**다운로드 페이지**](https://github.com/brightdragom/ai-usage-widget/releases/latest)를 엽니다. 이 저장소를 볼 수 있는 GitHub 계정으로 로그인해야 하며, 로그인하지 않으면 404 오류가 나옵니다.
-2. **Windows용 받기**나 **Mac용 받기**를 누르면 바로 받습니다. 받은 파일의 이름은 다음과 같습니다.
-   - Windows: `AI-Usage-Widget-Windows.exe`
-   - macOS: `AI-Usage-Widget-macOS.dmg`
+2. **Windows용 받기**나 **Mac용 받기**를 누르면 바로 받습니다. 받은 파일의 이름에는 버전이 들어 있습니다. 0.5.5라면 다음과 같습니다. 0.5.4까지는 이름에 버전이 없습니다.
+   - Windows: `AI-Usage-Widget-0.5.5-Windows.exe`
+   - macOS: `AI-Usage-Widget-0.5.5-macOS.dmg`
 
 이 주소에는 항상 최신 버전이 있습니다.
 
@@ -84,8 +84,8 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 ### Windows (PowerShell)
 
 ```powershell
-gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -D $env:TEMP --clobber
-& "$env:TEMP\AI-Usage-Widget-Windows.exe" /S /R
+gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -O "$env:TEMP\AI-Usage-Widget.exe" --clobber
+& "$env:TEMP\AI-Usage-Widget.exe" /S /R
 ```
 
 `/S`는 묻지 않고 설치하고, `/R`은 설치한 뒤 위젯을 켭니다. 새 버전으로 업데이트할 때도 같은 명령을 씁니다. 켜져 있던 위젯은 알아서 끄고 다시 켭니다.
@@ -100,8 +100,8 @@ gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -D $env:TE
 ### macOS (Apple Silicon)
 
 ```bash
-gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -D /tmp --clobber
-hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget-macOS.dmg
+gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -O /tmp/AI-Usage-Widget.dmg --clobber
+hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget.dmg
 ditto "/Volumes/AI Usage Widget/AI Usage Widget.app" "/Applications/AI Usage Widget.app"
 hdiutil detach -quiet "/Volumes/AI Usage Widget"
 open -a "AI Usage Widget"

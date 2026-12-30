@@ -39,15 +39,15 @@ Claude는 웹과 데스크톱 앱에서 쓴 것까지, ChatGPT는 Codex와 함�
 Windows (PowerShell)
 
 ```powershell
-gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -D $env:TEMP --clobber
-& "$env:TEMP\AI-Usage-Widget-Windows.exe" /S /R
+gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -O "$env:TEMP\AI-Usage-Widget.exe" --clobber
+& "$env:TEMP\AI-Usage-Widget.exe" /S /R
 ```
 
 macOS (Apple Silicon)
 
 ```bash
-gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -D /tmp --clobber
-hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget-macOS.dmg
+gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -O /tmp/AI-Usage-Widget.dmg --clobber
+hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget.dmg
 ditto "/Volumes/AI Usage Widget/AI Usage Widget.app" "/Applications/AI Usage Widget.app"
 hdiutil detach -quiet "/Volumes/AI Usage Widget"
 open -a "AI Usage Widget"

@@ -91,5 +91,6 @@ M2와 배포 전에 두 OS에서 사람이 확인한다. 결과는 OS 버전과 
 1. `Cargo.toml`의 버전을 올려 병합한 뒤, 사용자에게 묻고 `gh workflow run ci.yml --ref main`을 한 번 실행한다. Windows 시험까지 통과한 실행의 번호를 확인한다.
    지난번에 내보낸 뒤의 변경이 Windows에서 처음 시험되는 자리다. 실패하면 고쳐서 다시 병합하고 실행한다. 통과하기 전에는 내보내지 않는다.
 2. `gh run download 실행번호`로 그 실행의 설치 파일을 받는다. 새로 빌드하지 않는다. 시험한 파일과 같아야 한다.
-3. 이름을 `AI-Usage-Widget-Windows.exe`, `AI-Usage-Widget-macOS.dmg`로 바꾼다. 문서와 사용자가 이 이름으로 찾는다.
-4. `gh release create v버전 파일들 --target 시험한커밋 --notes-file 설명 --latest`로 올린다. 설명은 앞 버전의 틀(받기, 설치하기, 바뀐 점)을 따르고, 받기 표의 링크를 새 버전으로 바꾼다.
+3. 이름을 `AI-Usage-Widget-버전-Windows.exe`, `AI-Usage-Widget-버전-macOS.dmg`로 바꾼다(예: `AI-Usage-Widget-0.5.5-Windows.exe`). 버전은 `Cargo.toml`과 같아야 한다.
+   이름의 끝(`Windows.exe`, `macOS.dmg`)은 바꾸지 않는다. 설명서의 터미널 명령과 `ci.yml`이 이 끝으로 파일을 찾는다.
+4. `gh release create v버전 파일들 --target 시험한커밋 --notes-file 설명 --latest`로 올린다. 설명은 앞 버전의 틀(받기, 설치하기, 바뀐 점)을 따르고, 받기 표의 링크에서 폴더와 파일 이름의 버전을 모두 새 버전으로 바꾼다.
