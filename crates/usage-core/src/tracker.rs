@@ -121,11 +121,14 @@ impl Tracker {
         }
         accepted.iter().for_each(|snapshot| self.save(snapshot));
 
+        let interval = self.schedule.interval();
         let shown: Vec<_> = self
             .entries
             .iter()
             .filter(|entry| self.enabled.contains(&entry.provider))
-            .filter_map(|entry| combine(entry.polled.as_ref(), entry.pushed.as_ref(), now))
+            .filter_map(|entry| {
+                combine(entry.polled.as_ref(), entry.pushed.as_ref(), now, interval)
+            })
             .collect();
         let changed = shown != self.shown;
         self.shown = shown;
@@ -192,14 +195,15 @@ fn combine(
     polled: Option<&UsageSnapshot>,
     pushed: Option<&UsageSnapshot>,
     now: i64,
+    interval: i64,
 ) -> Option<UsageSnapshot> {
     let Some(polled) = polled else {
-        return pushed.map(|pushed| pushed.clone().at(now));
+        return pushed.map(|pushed| pushed.clone().at(now, interval));
     };
     if polled.observed_at.is_some() {
-        return Some(overlay(polled.clone(), pushed).at(now));
+        return Some(overlay(polled.clone(), pushed).at(now, interval));
     }
-    let pushed = pushed.map(|pushed| pushed.clone().at(now));
+    let pushed = pushed.map(|pushed| pushed.clone().at(now, interval));
     Some(match pushed {
         Some(pushed) if polled.status == Status::Error => pushed,
         // 로그아웃처럼 사용자가 조치할 일이 있으면 오래된 값으로 가리지 않는다.
@@ -232,6 +236,7 @@ fn overlay(mut base: UsageSnapshot, pushed: Option<&UsageSnapshot>) -> UsageSnap
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schedule::DEFAULT_INTERVAL_SECS;
     use crate::snapshot::{Reason, Source, UsageWindow};
 
     const T: i64 = 1_738_420_000;
@@ -336,6 +341,7 @@ mod tests {
             Some(&base),
             Some(&pushed(T + 60, &[("five_hour", 25.0)])),
             T + 60,
+            DEFAULT_INTERVAL_SECS,
         )
         .unwrap();
         assert_eq!(used(&shown), [Some(25.0), Some(50.0)]);
@@ -346,6 +352,7 @@ mod tests {
             Some(&base),
             Some(&pushed(T + 60, &[("five_hour", 25.0)])),
             T + 60,
+            DEFAULT_INTERVAL_SECS,
         )
         .unwrap();
         assert_eq!(shown.observed_at, Some(T + 60));
@@ -360,7 +367,7 @@ mod tests {
             pushed(T + 60, &[("five_hour", 30.0)]),
         ] {
             assert_eq!(
-                combine(Some(&base), Some(&stale), T + 60),
+                combine(Some(&base), Some(&stale), T + 60, DEFAULT_INTERVAL_SECS),
                 Some(base.clone())
             );
         }
@@ -369,8 +376,10 @@ mod tests {
     #[test]
     fn push_covers_a_failed_poll_but_old_push_does_not_hide_a_sign_out() {
         let push = pushed(T, &[("five_hour", 40.0)]);
-        let status =
-            |polled: &UsageSnapshot, now| combine(Some(polled), Some(&push), now).unwrap().reason;
+        let status = |polled: &UsageSnapshot, now| {
+            let shown = combine(Some(polled), Some(&push), now, DEFAULT_INTERVAL_SECS);
+            shown.unwrap().reason
+        };
         assert_eq!(
             status(&failed(Reason::PollFailed), T + 3600),
             Some(Reason::SourceIdle)
@@ -407,6 +416,48 @@ mod tests {
         tracker.finished(CLAUDE, failed(Reason::NotSignedIn), T + 7300);
         tracker.advance(T + 7300);
         assert!(tracker.shown()[0].windows.is_empty());
+    }
+
+    #[test]
+    fn polled_values_turn_old_only_when_the_next_poll_is_overdue() {
+        let idle = Some(Reason::SourceIdle);
+        for (interval, age, expected) in [
+            (300, 900, None),
+            (300, 901, idle),
+            (600, 900, None),
+            (600, 901, idle),
+            (1800, 16 * 60, None),
+            (1800, 35 * 60, None),
+            (1800, 35 * 60 + 1, idle),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut tracker = tracker(&dir);
+            let settings = Settings {
+                poll_interval_secs: interval,
+                ..Settings::default()
+            };
+            tracker.apply(&settings, T);
+            tracker.finished(CLAUDE, polled(T, &[("five_hour", 40.0)]), T);
+            tracker.advance(T + age);
+            assert_eq!(tracker.shown()[0].reason, expected, "{interval} {age}");
+        }
+    }
+
+    #[test]
+    fn the_poll_interval_does_not_change_when_other_sources_turn_old() {
+        let push = pushed(T, &[("five_hour", 40.0)]);
+        let spend = UsageSnapshot {
+            source: Source::AdminApi,
+            ..polled(T, &[])
+        };
+        for (polled, pushed, limit) in [
+            (None, Some(&push), 15 * 60),
+            (Some(&spend), None, 26 * 3600),
+        ] {
+            let reason = |age| combine(polled, pushed, T + age, 1800).unwrap().reason;
+            assert_eq!(reason(limit), None);
+            assert_eq!(reason(limit + 1), Some(Reason::SourceIdle));
+        }
     }
 
     #[test]

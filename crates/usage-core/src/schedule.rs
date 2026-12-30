@@ -66,6 +66,11 @@ impl Schedule {
         }
     }
 
+    /// 사용자가 고른 조회 간격.
+    pub fn interval(&self) -> i64 {
+        self.interval
+    }
+
     /// 다시 켠 도구는 바로 조회한다.
     pub fn set_enabled(&mut self, enabled: impl Fn(Provider) -> bool) {
         for entry in &mut self.entries {

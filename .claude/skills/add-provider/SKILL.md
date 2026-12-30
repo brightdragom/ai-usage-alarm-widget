@@ -31,7 +31,7 @@ description: AI 도구의 사용량 어댑터를 추가하거나 고치는 절�
 - 시각은 유닉스 초로 통일한다. 13자리 값은 밀리초다.
 - 창의 기간은 이름이나 위치가 아니라 도구가 준 기간 값으로 정한다. 기간 값이 없고 ID가 문서화된 이름이면 그 이름을 쓴다.
 - `resetsAt`이 지났으면 그 창의 `usedPercent`와 `resetsAt`을 `null`로 바꾸고 `stale` / `window_reset`으로 표시한다. 0%로 추측하지 않는다.
-- 오래됨 기준: `freshness.rs`의 `stale_after`. CLI와 statusline은 15분, 집계가 하루까지 늦는 비용 API는 26시간이다.
+- 오래됨 기준: `freshness.rs`의 `stale_after`. statusline은 15분, CLI는 15분과 "고른 조회 간격 + 5분" 가운데 긴 쪽, 집계가 하루까지 늦는 비용 API는 26시간이다.
 - 빈 이벤트나 일시적 실패가 마지막으로 성공한 값을 지우면 안 된다. 값을 유지하고 상태만 바꾼다.
 - `observedAt`이 바뀌었을 때만 이력에 추가한다. 같은 값을 다시 읽은 것은 새 측정이 아니다.
 
