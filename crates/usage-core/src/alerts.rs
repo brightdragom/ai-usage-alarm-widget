@@ -168,11 +168,14 @@ impl Alerts {
         for snapshot in snapshots {
             if snapshot.reason == Some(Reason::NotSignedIn) {
                 let prefix = format!("{}/", snapshot.provider);
-                self.record
-                    .periods
-                    .retain(|key, _| !key.starts_with(&prefix));
-                if self.record.periods != before.periods {
-                    log::write(format_args!("{prefix} 로그아웃해 지난 사용률을 잊음"));
+                let periods = &mut self.record.periods;
+                let count = periods.len();
+                periods.retain(|key, _| !key.starts_with(&prefix));
+                if periods.len() < count {
+                    log::write(format_args!(
+                        "{} 로그아웃해 지난 사용률을 잊음",
+                        snapshot.provider
+                    ));
                 }
             }
         }
@@ -488,12 +491,13 @@ fn measured(snapshots: &[UsageSnapshot]) -> impl Iterator<Item = (&UsageSnapshot
         .filter(|(_, window)| !window.disabled)
 }
 
-/// 값을 읽지 못하는 이유와, 그 상태가 얼마나 이어지면 알릴지. 기다리면 새 값이 나오는 상태는 `None`.
+/// 값을 읽지 못하는 이유와, 그 상태가 얼마나 이어지면 알릴지.
 fn failure(snapshot: &UsageSnapshot, interval: i64) -> Option<(Reason, i64)> {
     let wait = match snapshot.status {
         Status::Unavailable => STOPPED_SECS,
-        Status::Error => STOPPED_ERROR_SECS,
-        Status::Ok | Status::Stale => return None,
+        // 조회가 되면 오래된 값은 다음 조회까지만 보인다. 계속 오래됐으면 statusline의 옛 값이 실패를 가리고 있는 것이다.
+        Status::Error | Status::Stale => STOPPED_ERROR_SECS,
+        Status::Ok => return None,
     };
     // 도구가 스스로 업데이트하는 동안에는 잠깐 사라진다. 한 번 실패한 것으로는 알리지 않는다.
     let interval = Provider::from_id(&snapshot.provider)
@@ -1128,11 +1132,21 @@ mod tests {
         assert_eq!(watch(&mut alerts, &failing(Reason::NoDataYet), T, day), []);
         let stale = snapshot(10.0, None).at(T + 3600, DEFAULT_INTERVAL_SECS);
         assert_eq!(stale.status, Status::Stale);
-        assert_eq!(watch(&mut alerts, &stale, T, day), []);
+        assert_eq!(watch(&mut alerts, &stale, T, 3600), []);
         // 오래전에 지운 도구를 이제 와서 알리지 않는다.
         let later = T + UNUSED_SECS + 1;
         assert_eq!(watch(&mut alerts, &missing, later, day), []);
         assert_eq!(watch(&mut alerts, &missing, T, day).len(), 1);
+    }
+
+    #[test]
+    fn an_old_pushed_value_does_not_hide_that_queries_keep_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alerts = used_before(dir.path());
+        let stale = snapshot(10.0, None).at(T + 3600, DEFAULT_INTERVAL_SECS);
+        let told = watch(&mut alerts, &stale, T + 3600, 4 * 3600);
+        let stopped = AlertKind::Stopped(Reason::SourceIdle);
+        assert_eq!(told, [(STOPPED_ERROR_SECS, stopped)]);
     }
 
     #[test]

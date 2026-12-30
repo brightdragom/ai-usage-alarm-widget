@@ -108,7 +108,7 @@ export function devSource(snapshots: UsageSnapshot[], settings: Settings = devSe
     disconnectTelegram: async () => ({ ...settings, telegramBot: null }),
     openTelegram: async () => undefined,
     openSettings: async () => undefined,
-    version: async () => "0.5.0",
+    version: async () => "0.5.5",
     fitWidget: async () => undefined,
     onUsageChanged: nothing,
     onSettingsChanged: nothing,
