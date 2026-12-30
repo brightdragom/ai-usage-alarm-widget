@@ -2,7 +2,6 @@
 //!
 //! 터미널에서 도구를 쓰는 동안 CLI 조회보다 빨리 값을 얻는 보조 수단이다.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::{fs, mem};
@@ -11,7 +10,7 @@ use serde::Deserialize;
 
 use crate::file;
 use crate::number;
-use crate::provider::{Provider, antigravity};
+use crate::provider::Provider;
 use crate::snapshot::{Credits, Period, Reason, Source, Unit, UsageSnapshot, UsageWindow};
 
 /// 같은 기간인데도 리셋 시각이 조금씩 다르게 올 수 있어 허용하는 차이.
@@ -21,7 +20,6 @@ const SAME_WINDOW_SECS: i64 = 60;
 pub fn parse(provider: Provider, input: &str, observed_at: i64) -> UsageSnapshot {
     let parsed = match provider {
         Provider::ClaudeCode => parse_claude_code(input, observed_at),
-        Provider::Antigravity => parse_antigravity(input, observed_at),
         Provider::Codex | Provider::OpenAiApi | Provider::ClaudeApi => {
             return failed(provider, Reason::PlanUnsupported);
         }
@@ -108,29 +106,6 @@ fn parse_claude_code(input: &str, observed_at: i64) -> serde_json::Result<UsageS
         windows,
     )
     .with_credits(credits))
-}
-
-#[derive(Deserialize)]
-struct AntigravityInput {
-    #[serde(default)]
-    quota: BTreeMap<String, antigravity::Bucket>,
-    plan_tier: Option<String>,
-}
-
-fn parse_antigravity(input: &str, observed_at: i64) -> serde_json::Result<UsageSnapshot> {
-    let input: AntigravityInput = serde_json::from_str(input)?;
-    let windows = input
-        .quota
-        .into_iter()
-        .map(|(id, bucket)| antigravity::window(id, None, bucket))
-        .collect();
-    Ok(UsageSnapshot::measured(
-        Provider::Antigravity,
-        Source::Statusline,
-        observed_at,
-        windows,
-    )
-    .with_plan(input.plan_tier))
 }
 
 fn path(data_dir: &Path, provider: Provider) -> PathBuf {

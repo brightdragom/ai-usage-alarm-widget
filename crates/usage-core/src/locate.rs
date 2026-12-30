@@ -249,14 +249,9 @@ fn well_known_dirs() -> Vec<PathBuf> {
     if cfg!(windows) {
         dirs.extend(dirs::config_dir().map(|roaming| roaming.join("npm")));
         if let Some(local) = dirs::data_local_dir() {
-            // 앞의 둘은 Codex와 Antigravity의 공식 설치 스크립트가, 마지막은 WinGet이 쓰는 폴더다.
+            // 앞은 Codex의 공식 설치 스크립트가, 뒤는 WinGet이 쓰는 폴더다.
             dirs.extend(
-                [
-                    "Programs/OpenAI/Codex/bin",
-                    "agy/bin",
-                    "Microsoft/WinGet/Links",
-                ]
-                .map(|dir| local.join(dir)),
+                ["Programs/OpenAI/Codex/bin", "Microsoft/WinGet/Links"].map(|dir| local.join(dir)),
             );
         }
     } else {

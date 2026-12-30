@@ -34,7 +34,7 @@ function show(snapshots: UsageSnapshot[], settings: Partial<Settings> = {}, over
 }
 
 test.each(devCases)("%s: 세 크기로 그린다", async (_name, snapshot) => {
-  const expected = /^(Claude Code|ChatGPT · Codex|Antigravity\(Gemini\)|OpenAI API|Claude API)$/;
+  const expected = /^(Claude Code|ChatGPT · Codex|OpenAI API|Claude API)$/;
   for (const size of ["small", "medium", "large"] as const) {
     show([snapshot], { size });
     // oxlint-disable-next-line no-await-in-loop -- 화면을 하나씩 확인한다
@@ -104,7 +104,7 @@ test.each([
   [300, "medium", "repeat(1, var(--card))"],
 ] as const)("가로 배치: 너비 %i인 화면에서 %s 크기", async (availWidth, size, columns) => {
   const display = vi.spyOn(window.screen, "availWidth", "get").mockReturnValue(availWidth);
-  show(["claude-code/both-windows", "codex/both-windows-with-credits", "antigravity/cli-two-groups"].map(snapshotOf), { size, layout: "horizontal" });
+  show(["claude-code/both-windows", "codex/both-windows-with-credits", "openai-api/over-budget"].map(snapshotOf), { size, layout: "horizontal" });
   const heading = await within(document.body).findByRole("heading", { name: "Claude Code" });
   expect(heading.closest<HTMLElement>(".cards")?.style.gridTemplateColumns).toBe(columns);
   display.mockRestore();
@@ -180,13 +180,11 @@ test("설정을 바꾸면 전체 설정을 저장한다", async () => {
 
 test("연결한 도구가 없으면 설정을 열지 않고 위젯에서 바로 연결한다", async () => {
   const connectTool = vi.fn<Source["connectTool"]>().mockRejectedValueOnce("설치하지 못했습니다").mockResolvedValue();
-  const missing = ["claude-code", "antigravity"].map((provider) => ({ ...snapshotOf("valid/not-installed"), provider }));
-  show([...missing, snapshotOf("codex/not-signed-in")], {}, { connectTool });
+  show([{ ...snapshotOf("valid/not-installed"), provider: "claude-code" }, snapshotOf("codex/not-signed-in")], {}, { connectTool });
   fireEvent.click(await screen.findByRole("button", { name: "Claude Code 설치하고 로그인" }));
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
   fireEvent.click(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }));
   expect(connectTool.mock.calls).toEqual([["claude-code"], ["codex"]]);
-  expect(screen.getByRole("button", { name: "Antigravity(Gemini) 설치하고 로그인" })).toBeTruthy();
 });
 
 test("다른 도구가 먼저 연결돼도, 연결하는 중이거나 실패한 도구는 위젯에 남는다", async () => {
@@ -233,7 +231,7 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   const connectTool = vi.fn<Source["connectTool"]>().mockRejectedValueOnce("설치하지 못했습니다").mockResolvedValue();
   const cancelConnectTool = vi.fn<Source["cancelConnectTool"]>().mockResolvedValue();
   const missing = { ...snapshotOf("valid/not-installed"), provider: "claude-code" };
-  show([missing, snapshotOf("codex/not-signed-in"), snapshotOf("antigravity/cli-two-groups")], {}, {
+  show([missing, snapshotOf("codex/not-signed-in")], {}, {
     connectTool,
     cancelConnectTool,
     connecting: async () => steps,
@@ -247,7 +245,6 @@ test("설정에서 도구를 설치하고 로그인하며, 단계를 보여주�
   expect(install.textContent).toBe("설치하고 로그인");
   expect(screen.getByText(/Anthropic의 공식 프로그램을 내려받아/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "ChatGPT · Codex 로그인" }).textContent).toBe("로그인");
-  expect(screen.queryByRole("button", { name: /^Antigravity\(Gemini\) (?!위로|아래로)/ })).toBeNull();
 
   fireEvent.click(install);
   expect((await screen.findByRole("alert")).textContent).toBe("설치하지 못했습니다");
@@ -356,18 +353,26 @@ test("텔레그램 봇을 연결하고, 시작을 누를 때까지 기다리고,
 const buttonNamed = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const orderedTools = () => screen.getAllByRole("button", { name: / 위로$/ }).map((up) => up.getAttribute("aria-label")?.replace(" 위로", ""));
 
+test("연결한 도구에는 설치나 로그인 단추를 보여주지 않는다", async () => {
+  show([snapshotOf("codex/both-windows-with-credits")], {}, {}, "settings");
+  expect(await screen.findByText("연결됨")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^ChatGPT · Codex (?!위로|아래로)/ })).toBeNull();
+});
+
 test("도구의 순서를 바꾼다", async () => {
   const updateSettings = vi.fn<Source["updateSettings"]>(async (next) => next);
-  show([], { providerOrder: ["antigravity"] }, { updateSettings }, "settings");
+  // 앞 버전에 있던 도구가 설정에 남아 있어도 보여주지 않는다.
+  show([], { providerOrder: ["antigravity", "codex"] }, { updateSettings }, "settings");
   await screen.findByText("도구");
-  expect(orderedTools()).toEqual(["Antigravity(Gemini)", "Claude Code", "ChatGPT · Codex"]);
-  expect(buttonNamed("Antigravity(Gemini) 위로").disabled).toBe(true);
-  expect(buttonNamed("ChatGPT · Codex 아래로").disabled).toBe(true);
+  expect(orderedTools()).toEqual(["ChatGPT · Codex", "Claude Code"]);
+  expect(buttonNamed("ChatGPT · Codex 위로").disabled).toBe(true);
+  expect(buttonNamed("Claude Code 아래로").disabled).toBe(true);
 
-  fireEvent.click(buttonNamed("Antigravity(Gemini) 아래로"));
-  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, providerOrder: ["claude-code", "antigravity", "codex"] });
-  expect(orderedTools()).toEqual(["Claude Code", "Antigravity(Gemini)", "ChatGPT · Codex"]);
-  await waitFor(() => expect(document.activeElement).toBe(buttonNamed("Antigravity(Gemini) 아래로")));
+  fireEvent.click(buttonNamed("ChatGPT · Codex 아래로"));
+  expect(updateSettings).toHaveBeenLastCalledWith({ ...devSettings, providerOrder: ["claude-code", "codex"] });
+  expect(orderedTools()).toEqual(["Claude Code", "ChatGPT · Codex"]);
+  // 끝까지 옮기면 누른 단추가 꺼지므로 반대쪽 단추로 이어서 누를 수 있어야 한다.
+  await waitFor(() => expect(document.activeElement).toBe(buttonNamed("ChatGPT · Codex 위로")));
 });
 
 const advanced = async () => (await screen.findByText("고급")).closest("details") as HTMLDetailsElement;

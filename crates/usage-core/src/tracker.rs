@@ -325,13 +325,11 @@ mod tests {
             let ids = tracker.shown().iter().map(|s| s.provider.clone());
             ids.collect::<Vec<_>>().join(" ")
         };
-        assert_eq!(shown(&[]), "claude-code codex antigravity");
-        assert_eq!(shown(&["antigravity"]), "antigravity claude-code codex");
-        assert_eq!(
-            shown(&["codex", "gone", "antigravity"]),
-            "codex antigravity claude-code"
-        );
-        assert_eq!(shown(&[]), "claude-code codex antigravity");
+        assert_eq!(shown(&[]), "claude-code codex");
+        assert_eq!(shown(&["codex"]), "codex claude-code");
+        // 앞 버전에서 고른 도구를 이 버전이 모를 수 있다.
+        assert_eq!(shown(&["gone", "codex"]), "codex claude-code");
+        assert_eq!(shown(&[]), "claude-code codex");
     }
 
     #[test]

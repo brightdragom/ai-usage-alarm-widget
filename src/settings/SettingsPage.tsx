@@ -114,10 +114,9 @@ function useProviderState(settings: Settings): (id: string) => ProviderState {
 const TOOL_HELP: Record<string, string> = {
   "claude-code": "Claude 웹, 데스크톱 앱, Claude Code가 함께 쓰는 한도입니다.",
   codex: "ChatGPT와 Codex가 함께 쓰는 한도입니다. Instant 채팅은 포함되지 않습니다.",
-  antigravity: "Google Antigravity의 한도입니다. Gemini 앱의 채팅은 포함되지 않습니다.",
 };
 /** 설치할 프로그램을 누가 만들었는지 누르기 전에 알린다. */
-const TOOL_MAKER: Record<string, string> = { "claude-code": "Anthropic", codex: "OpenAI", antigravity: "Google" };
+const TOOL_MAKER: Record<string, string> = { "claude-code": "Anthropic", codex: "OpenAI" };
 
 /** 위젯에 나오는 순서. 사용자가 정하지 않은 도구는 정한 도구 뒤에 기본 순서로 온다. */
 const inOrder = (order: string[]) => [...order.filter((id) => TOOL_IDS.includes(id)), ...TOOL_IDS.filter((id) => !order.includes(id))];
@@ -188,8 +187,11 @@ function Move({ label, text, disabled, onClick }: { label: string; text: string;
       disabled={disabled}
       onClick={({ currentTarget }) => {
         onClick();
-        // 자리를 옮긴 요소는 포커스를 잃는다. 키보드로 이어서 누를 수 있게 돌려준다.
-        requestAnimationFrame(() => currentTarget.focus());
+        // 자리를 옮긴 요소는 포커스를 잃는다. 키보드로 이어서 누를 수 있게 돌려준다. 끝까지 옮겨 꺼진 단추는 포커스를 받지 못하므로 옆의 단추에 준다.
+        requestAnimationFrame(() => {
+          const other = currentTarget.parentElement?.querySelector<HTMLButtonElement>("button:enabled");
+          (currentTarget.disabled ? other : currentTarget)?.focus();
+        });
       }}
     >
       {text}

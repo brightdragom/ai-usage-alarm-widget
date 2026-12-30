@@ -8,7 +8,7 @@
 |---|---|
 | Windows | 64비트(x64) Windows 10 또는 11 |
 | macOS | Apple Silicon(M1 이후) Mac. Intel Mac용 설치 파일은 만들지 않습니다 |
-| 계정 | Claude, ChatGPT, Google 가운데 보려는 것의 구독 계정 |
+| 계정 | Claude와 ChatGPT 가운데 보려는 것의 구독 계정 |
 
 ## 1. 설치 파일 받기
 
@@ -58,16 +58,13 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 
 - Claude 앱은 앱 안의 **Code** 탭을 쓸 때 이 프로그램을 내려받습니다. 채팅만 썼다면 아직 없을 수 있습니다.
 - ChatGPT 앱은 컴퓨터에 따라 다른 앱이 ChatGPT 앱 안의 프로그램을 실행하지 못하게 막습니다.
-- Gemini 앱과 Antigravity 앱에는 사용량을 알려주는 프로그램이 들어 있지 않습니다.
 
 | 도구 | 설치하는 것 | 보이는 한도 |
 |---|---|---|
 | Claude Code | Anthropic의 [Claude Code](https://code.claude.com/docs/en/setup) | Claude 웹, 데스크톱 앱, Claude Code가 [함께 쓰는 한도](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits) |
 | ChatGPT · Codex | OpenAI의 [Codex](https://github.com/openai/codex) | ChatGPT 플랜의 한도. Plus, Pro, Business는 [ChatGPT와 Codex가 함께 씁니다](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits). Instant 채팅은 포함되지 않습니다 |
-| Antigravity(Gemini) | Google의 [Antigravity CLI](https://antigravity.google/docs/cli/install) | Antigravity의 한도. **Gemini 앱의 채팅은 포함되지 않습니다** |
 
 - Codex 프로그램에는 **ChatGPT 계정**으로 로그인해야 합니다. API 키로 로그인하면 사용량이 나오지 않습니다.
-- Gemini CLI는 2026-06-18에 개인 계정 지원이 끝나, 이 앱은 후속 도구인 Antigravity에서 값을 읽습니다.
 - 설치 프로그램은 터미널에서도 쓸 수 있도록 사용자 `PATH`에 프로그램이 설치된 폴더를 추가합니다.
 
 ### 터미널에서 직접 설치하기
@@ -78,7 +75,6 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 |---|---|---|---|
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` |
 | ChatGPT · Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` |
-| Antigravity(Gemini) 1.5.22 이상 | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy login` |
 
 ## 터미널로 설치하고 쓰기
 
@@ -137,7 +133,7 @@ Windows에서 이전 버전을 제거할지 물으면 **Do not uninstall**(제�
    - Windows: `%LOCALAPPDATA%\dev.ai-usage-widget.desktop`
    - macOS: `~/Library/Application Support/dev.ai-usage-widget.desktop`
 
-연결할 때 설치한 Claude Code, Codex, Antigravity는 위젯을 지워도 남습니다. 필요 없으면 각 도구의 문서를 보고 지우세요. ([Claude Code](https://code.claude.com/docs/en/setup#uninstall-claude-code))
+연결할 때 설치한 Claude Code와 Codex는 위젯을 지워도 남습니다. 필요 없으면 각 도구의 문서를 보고 지우세요. ([Claude Code](https://code.claude.com/docs/en/setup#uninstall-claude-code))
 
 ## 직접 빌드하기
 

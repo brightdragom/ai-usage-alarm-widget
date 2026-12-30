@@ -20,7 +20,6 @@
   --critical: #dc3c3d;
   --claude-code: #257de0;
   --codex: #f47230;
-  --antigravity: #00b894;
 }
 
 .widget[data-theme="dark"],
@@ -35,7 +34,6 @@
   --normal: #b8c0cc;
   --claude-code: #338ced;
   --codex: #e76624;
-  --antigravity: #00a888;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -51,7 +49,6 @@
     --normal: #b8c0cc;
     --claude-code: #338ced;
     --codex: #e76624;
-    --antigravity: #00a888;
   }
 }
 
@@ -92,8 +89,8 @@ select {
 }
 
 .widget.small {
-  --card: 240px;
-  width: 264px;
+  --card: 216px;
+  width: 240px;
   padding-inline: 12px;
 }
 
@@ -104,7 +101,7 @@ select {
 }
 
 .widget.horizontal.small {
-  min-width: 264px;
+  min-width: 240px;
 }
 
 .widget.horizontal .message {
@@ -242,10 +239,6 @@ select {
 
 .identity.codex {
   background: var(--codex);
-}
-
-.identity.antigravity {
-  background: var(--antigravity);
 }
 
 /* API 종량제는 같은 회사의 색을 쓰고 속이 빈 고리로 구분한다. 색을 더 늘리면 색각 이상에서 섞인다. */

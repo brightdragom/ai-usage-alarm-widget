@@ -22,7 +22,7 @@
     "provider": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
-      "description": "claude-code, codex, antigravity 등"
+      "description": "claude-code, codex, openai-api 등"
     },
     "plan": {
       "type": [

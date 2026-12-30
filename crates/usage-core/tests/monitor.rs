@@ -39,7 +39,7 @@ fn polls_pushes_alerts_and_stops() {
     let mut config = Config::from_env().unwrap();
     config.data_dir = dir.path().join("data");
     let settings = Settings {
-        hidden_providers: vec!["codex".into(), "antigravity".into()],
+        hidden_providers: vec!["codex".into()],
         programs: BTreeMap::from([("claude-code".to_owned(), claude.clone())]),
         ..Settings::default()
     };

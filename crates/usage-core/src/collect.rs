@@ -10,7 +10,7 @@ use std::{env, fs, io};
 use crate::api;
 use crate::locate::Locator;
 use crate::process::{Cleanup, Output, Process, ProcessError};
-use crate::provider::{Provider, antigravity, claude_code, codex};
+use crate::provider::{Provider, claude_code, codex};
 use crate::secret::{self, ApiKey};
 use crate::settings::Settings;
 use crate::snapshot::{Reason, Source, UsageSnapshot};
@@ -97,7 +97,6 @@ impl Config {
         let name = match provider {
             Provider::ClaudeCode => "claude",
             Provider::Codex => "codex",
-            Provider::Antigravity => "agy",
             Provider::OpenAiApi | Provider::ClaudeApi => return None,
         };
         self.programs
@@ -168,7 +167,6 @@ fn poll(config: &Config, provider: Provider) -> UsageSnapshot {
     match provider {
         Provider::ClaudeCode => poll_claude_code(config, &program),
         Provider::Codex => poll_codex(config, &program),
-        Provider::Antigravity => poll_antigravity(config, &program),
         Provider::OpenAiApi | Provider::ClaudeApi => return poll_api(config, provider),
     }
     .unwrap_or_else(|error| failed(provider, reason(error)))
@@ -294,21 +292,6 @@ fn poll_api(config: &Config, provider: Provider) -> UsageSnapshot {
     )
 }
 
-fn poll_antigravity(config: &Config, program: &Path) -> Result<UsageSnapshot, ProcessError> {
-    let output = config
-        .spawn(program, |command| {
-            command
-                .args(["usage", "--json"])
-                .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
-        })?
-        .finish()?;
-    Ok(if output.success {
-        antigravity::parse_usage(&output.stdout, (config.now)())
-    } else {
-        antigravity::parse_failure(&output.stderr)
-    })
-}
-
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -362,7 +345,7 @@ mod tests {
             .into_iter()
             .map(|s| s.reason)
             .collect();
-        assert_eq!(reasons, [Some(Reason::NotInstalled); 3]);
+        assert_eq!(reasons, [Some(Reason::NotInstalled); 2]);
     }
 
     #[test]
@@ -438,13 +421,10 @@ mod tests {
     fn a_hanging_tool_does_not_hold_back_the_others() {
         let mut bench = Bench::new();
         bench.install("codex", "sleep 30");
-        bench.install(
-            "agy",
-            "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
-        );
+        bench.install("claude", r#"echo '{"loggedIn":false}'; exit 1"#);
         // macOS는 새 스크립트를 처음 실행할 때 검사하느라 몇 초씩 늦게 시작하기도 한다. 짧은 제한 시간에 걸리지 않게 미리 실행한다.
         assert_eq!(
-            bench.reason(Provider::Antigravity),
+            bench.reason(Provider::ClaudeCode),
             Some(Reason::NotSignedIn)
         );
         bench.config.timeout = Duration::from_secs(2);
@@ -456,11 +436,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(
             reasons,
-            [
-                Some(Reason::NotInstalled),
-                Some(Reason::PollFailed),
-                Some(Reason::NotSignedIn)
-            ]
+            [Some(Reason::NotSignedIn), Some(Reason::PollFailed)]
         );
     }
 }

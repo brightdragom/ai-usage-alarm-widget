@@ -258,6 +258,7 @@ Check '앞 버전을 켜 둔 채 설명서의 명령으로 업데이트' {
     $stored = "$env:LOCALAPPDATA\dev.ai-usage-widget.desktop\settings.json"
     try {
         New-Item -ItemType Directory -Force (Split-Path $stored) | Out-Null
+        # antigravity는 0.5.3에서 없앤 도구다. 앞 버전의 설정에 남아 있어도 읽을 수 있어야 한다.
         @{ theme = 'dark'; hiddenProviders = @('claude-code', 'codex', 'antigravity') } | ConvertTo-Json | Set-Content $stored
         Start-Process $Previous '/S' -Wait
         $before = (Get-Item $app).VersionInfo.ProductVersion
@@ -653,15 +654,15 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
     Press $widgetTitle '지금 새로고침'
     $count = { param($name) @(Elements $settingsTitle | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }).Count }
-    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; 'ChatGPT · Codex' = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe"; 'Antigravity(Gemini)' = "$env:LOCALAPPDATA\agy\bin\agy.exe" }
-    try { Wait-For 30 '설치 단추 세 개' { (& $count '설치하고 로그인$') -eq 3 } | Out-Null }
+    $tools = [ordered]@{ 'Claude Code' = "$env:USERPROFILE\.local\bin\claude.exe"; 'ChatGPT · Codex' = "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe" }
+    try { Wait-For 30 '설치 단추 두 개' { (& $count '설치하고 로그인$') -eq 2 } | Out-Null }
     catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     (Capture 'connect-before').Dispose()
     [Win]::WatchConsoles()
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # 설정을 거치지 않고 위젯에서 바로 연결한다. 진행 상태는 설정에서도 보인다.
     $tools.Keys | ForEach-Object { Press $widgetTitle "$_ 설치하고 로그인" }
-    try { Wait-For 240 '세 도구의 로그인 안내' { (& $count '취소$') -eq 3 -and (Text $settingsTitle) -notmatch '확인하는 중|설치하는 중' } | Out-Null }
+    try { Wait-For 240 '두 도구의 로그인 안내' { (& $count '취소$') -eq 2 -and (Text $settingsTitle) -notmatch '확인하는 중|설치하는 중' } | Out-Null }
     catch { throw "$($_.Exception.Message): $(Text $settingsTitle)" }
     $seconds = [math]::Round($clock.Elapsed.TotalSeconds)
     $missing = $tools.Values | Where-Object { -not (Test-Path $_) }
@@ -671,8 +672,8 @@ Check '공식 프로그램을 설치하고 로그인 창을 연 뒤 취소' {
     $seen = [Win]::Consoles()
     if ($seen) { throw "나타난 창: $($seen -join ', ')" }
     $tools.Keys | ForEach-Object { Press $settingsTitle "$_ 취소" }
-    Wait-For 40 '취소한 뒤 로그인 단추 세 개' { (& $count '^(Claude Code|ChatGPT · Codex|Antigravity\(Gemini\)) 로그인$') -eq 3 } | Out-Null
-    Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex, agy -ErrorAction SilentlyContinue) } | Out-Null
+    Wait-For 40 '취소한 뒤 로그인 단추 두 개' { (& $count '^(Claude Code|ChatGPT · Codex) 로그인$') -eq 2 } | Out-Null
+    Wait-For 20 '로그인 명령 종료' { -not (Get-Process claude, codex -ErrorAction SilentlyContinue) } | Out-Null
     "${seconds}초"
 }
 # 방금 설치한 진짜 claude.exe를 데스크톱 앱이 두는 자리로 옮겨 본다.
