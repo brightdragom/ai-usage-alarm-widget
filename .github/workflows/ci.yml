@@ -14,67 +14,21 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  # 임시 브랜치에서만 쓴다. 0.5.2를 되풀이해 껐다 켜며 늦게 끝나는 프로세스를 찾는다.
+  stop-loop:
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      # 버전과 구성 요소는 rust-toolchain.toml을 따른다.
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - name: 웹뷰 라이브러리 설치
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
-      - run: npm ci
-      - run: node scripts/check.cjs --strict
-      # Windows에서는 windows-smoke.ps1이 화면의 단추로 같은 일을 한다.
-      - name: 공식 설치 프로그램으로 도구 설치
-        if: runner.os == 'macOS'
-        run: |
-          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" WIDGET_TEST_HOME="$(mktemp -d)"
-          HOME="$WIDGET_TEST_HOME" cargo test -p usage-core --lib official_installers -- --ignored --nocapture
-      # 서명하지 않은 설치 파일이다. 실기기에서 창을 확인하는 용도로만 쓴다.
-      - name: 설치 파일 빌드
-        if: runner.os != 'Linux'
-        run: npm run tauri build
-      - name: 설치 파일 업로드
-        if: runner.os != 'Linux'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ai-usage-widget-${{ runner.os }}
-          path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-          retention-days: 14
-      - name: 사용자가 쓰고 있는 버전 받기
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download -p "*Windows.exe" -D previous
-      - name: Windows에 설치하고 실행
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/windows-smoke.ps1 -Previous (Get-ChildItem previous/*.exe)[0].FullName -Installer (Get-ChildItem target/release/bundle/nsis/*.exe)[0].FullName -Out shots
-      - name: macOS에 설치하고 실행
-        if: runner.os == 'macOS'
-        run: scripts/macos-smoke.sh target/release/bundle/dmg/*.dmg shots
-      - name: 스크린샷 업로드
-        if: always() && runner.os != 'Linux'
-        uses: actions/upload-artifact@v7
+        run: gh release download v0.5.2 -p "*Windows.exe" -D installer
+      - shell: pwsh
+        run: ./scripts/windows-stop-loop.ps1 -Installer (Get-ChildItem installer/*.exe)[0].FullName -Out shots
+      - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: ${{ runner.os == 'Windows' && 'windows' || 'macos' }}-smoke
+          name: windows-stop-loop
           path: shots
-          if-no-files-found: ignore
           retention-days: 14
