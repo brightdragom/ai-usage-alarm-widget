@@ -211,9 +211,10 @@ $phoneServer = Start-Job -ArgumentList $phoneLog, $botStarted, $botAsked {
         if ($path.EndsWith('/getMe')) { $result = '{"username":"my_usage_bot"}' }
         elseif ($path.EndsWith('/getUpdates')) {
             $message = '{"update_id":ID,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"text":"TEXT"}}'
+            $next = if ($body -match 'offset=(\d+)') { [int]$Matches[1] } else { 0 }
             $messages = @(
-                if (Test-Path $started) { $message.Replace('ID', '1').Replace('TEXT', '/start') }
-                if (Test-Path $asked) { $message.Replace('ID', '2').Replace('TEXT', '/usage') }
+                if ($next -le 1 -and (Test-Path $started)) { $message.Replace('ID', '1').Replace('TEXT', '/start') }
+                if ($next -le 2 -and (Test-Path $asked)) { $message.Replace('ID', '2').Replace('TEXT', '/usage') }
             )
             $result = "[$($messages -join ',')]"
         }

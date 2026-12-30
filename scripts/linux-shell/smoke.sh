@@ -56,7 +56,8 @@ node -e '
       if (request.url.endsWith("/getUpdates")) {
         const message = (id, text) => `{"update_id":${id},"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"text":"${text}"}}`;
         const messages = [fs.existsSync(started) && message(1, "/start"), fs.existsSync(asked) && message(2, "/usage")];
-        return response.end(`{"ok":true,"result":[${messages.filter(Boolean)}]}`);
+        const received = Math.max(new URLSearchParams(body).get("offset") ?? 0, 1) - 1;
+        return response.end(`{"ok":true,"result":[${messages.slice(received).filter(Boolean)}]}`);
       }
       if (request.url.endsWith("/setMyCommands")) return response.end(`{"ok":true,"result":true}`);
       fs.appendFileSync(log, `${request.method} ${request.url} ${request.headers.at ?? "now"} ${text}\n`);

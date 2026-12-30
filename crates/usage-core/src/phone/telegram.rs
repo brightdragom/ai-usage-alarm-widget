@@ -200,10 +200,8 @@ impl Listener {
         let updates: Vec<Update> = call(base, token, "getUpdates", &fields, timeout)?;
         let mut question = None;
         for update in updates {
-            if update.update_id < offset {
-                continue;
-            }
-            self.offset = self.offset.max(Some(update.update_id + 1));
+            // 일주일 넘게 메시지가 없으면 다음 번호는 아무 수나 된다. 더 작아져도 그대로 따른다.
+            self.offset = Some(update.update_id + 1);
             if let Some(message) = update.message
                 && message.chat.kind == "private"
                 && message.chat.id.to_string() == chat
@@ -425,13 +423,15 @@ pub(crate) mod tests {
             updates(&[(10, from(42, "/usage"))]),
             ok(r#"{"ok":true,"result":true}"#),
             updates(&[
-                (10, from(42, "/refresh")),
                 (11, from(42, "/usage")),
                 (12, message(42, "group", "/refresh")),
                 (13, from(7, "/refresh")),
             ]),
             updates(&[(14, from(7, "/usage"))]),
             updates(&[(15, from(42, "/refresh")), (16, from(42, "안녕"))]),
+            // 일주일 넘게 메시지가 없으면 번호가 더 작아질 수 있다.
+            updates(&[(3, from(42, "/refresh"))]),
+            updates(&[]),
         ]);
         let secret = ApiKey::parse(&format!("{TOKEN}/42")).unwrap();
         let mut listener = Listener::new(Some(base), secret);
@@ -440,10 +440,12 @@ pub(crate) mod tests {
         assert_eq!(wait(), Some(Question::Usage));
         assert_eq!(wait(), None);
         assert_eq!(wait(), Some(Question::Help));
+        assert_eq!(wait(), Some(Question::Refresh));
+        assert_eq!(wait(), None);
 
         let sent: Vec<_> = requests
             .iter()
-            .take(5)
+            .take(7)
             .map(|request| decoded(request.split_once("\n\n").unwrap().1))
             .collect();
         assert_eq!(sent[0], "offset=-1");
@@ -455,7 +457,7 @@ pub(crate) mod tests {
             let text = format!("/{}@my_usage_bot", command["command"].as_str().unwrap());
             assert_ne!(Question::new(&text), Question::Help, "{text}");
         }
-        for (request, offset) in sent[2..].iter().zip([11, 14, 15]) {
+        for (request, offset) in sent[2..].iter().zip([11, 14, 15, 17, 4]) {
             let expected = format!(r#"offset={offset}&timeout=25&allowed_updates=["message"]"#);
             assert_eq!(*request, expected);
         }

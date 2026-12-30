@@ -363,12 +363,12 @@ impl Shared {
                 let question = match listener.wait(phone::TIMEOUT) {
                     Ok(question) => question,
                     Err(error) => {
+                        // 다시 되는 것은 적지 않는다. 같은 봇을 다른 컴퓨터에서도 쓰면 1분마다 되풀이된다.
                         log::change(subject, error);
                         thread::sleep(LISTEN_RETRY);
                         continue;
                     }
                 };
-                log::change(subject, "기다리는 중");
                 // 기다리는 동안 연결을 해제했을 수 있다.
                 if let Some(question) = question
                     && listening.strong_count() > 0
