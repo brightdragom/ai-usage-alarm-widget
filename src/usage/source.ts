@@ -26,10 +26,10 @@ export interface Source {
   /** 휴대폰에 시험 알림을 보낸다. */
   testPhoneAlert: () => Promise<void>;
   /** 봇의 아이디를 돌려준다. 사용자가 봇에게 말을 걸기 전이면 아직 연결되지 않으므로 다시 부른다. */
-  connectTelegram: (token: string) => Promise<string>;
+  connectTelegram: (token: string, code: string) => Promise<string>;
   disconnectTelegram: () => Promise<Settings>;
-  /** 텔레그램의 대화를 브라우저로 연다. */
-  openTelegram: (name: string) => Promise<void>;
+  /** 텔레그램의 대화를 브라우저로 연다. `code`를 주면 시작을 누를 때 봇에게 그 번호가 간다. */
+  openTelegram: (name: string, code: string | null) => Promise<void>;
   openSettings: () => Promise<void>;
   /** 앱의 버전. */
   version: () => Promise<string>;

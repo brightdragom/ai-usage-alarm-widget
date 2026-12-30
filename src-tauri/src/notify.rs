@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
-use usage_core::words::{clock, full, label, local, provider_name, what_to_do};
+use usage_core::words::{clock, full, label, local, percent, provider_name, what_to_do};
 use usage_core::{Alert, AlertKind, PhoneStatus, SentAlert, log};
 
 /// 앱을 설치하고 처음 보내는 알림 두 개가 겹치면 Windows가 하나를 버릴 때가 있다(2026-12-30 확인).
@@ -76,12 +76,12 @@ fn text(alert: &Alert, zone: TimeZone) -> (String, String) {
         AlertKind::Over(_) => {
             let basis = format!("기준: {label}");
             (
-                format!("{name} 사용률 {used:.0}%"),
+                format!("{name} 사용률 {}", percent(used)),
                 reset.map_or(basis.clone(), |reset| format!("{basis} · {reset}")),
             )
         }
         AlertKind::RunsOut { at } => {
-            let used = format!("사용 {used:.0}%");
+            let used = format!("사용 {}", percent(used));
             let body = local(at, zone).zip(resets_at).map(|(at, reset)| {
                 let same_day = at.date() == reset.date();
                 let reset = if same_day {
@@ -102,10 +102,10 @@ fn text(alert: &Alert, zone: TimeZone) -> (String, String) {
         ),
         AlertKind::Reset { before, .. } => (
             format!("{name} 한도가 초기화됐습니다"),
-            format!("{label} 한도 · 사용 {before}% → {used:.0}%"),
+            format!("{label} 한도 · 사용 {before}% → {}", percent(used)),
         ),
         AlertKind::ResetsSoon => {
-            let left = format!("{:.0}% 남음", 100.0 - used);
+            let left = format!("{} 남음", percent(100.0 - used));
             (
                 format!("{name} {label} 한도가 하루 안에 초기화됩니다"),
                 reset.map_or(left.clone(), |reset| format!("{reset} · {left}")),

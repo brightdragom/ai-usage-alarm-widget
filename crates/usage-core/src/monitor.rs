@@ -34,6 +34,8 @@ const PHONE_GIVE_UP_SECS: i64 = 60 * 60;
 /// 텔레그램에서 질문을 받지 못했을 때 다시 기다리기까지의 간격.
 /// 같은 봇을 다른 컴퓨터에서도 연결했으면 서로 끊으므로 바로 다시 기다리지 않는다.
 const LISTEN_RETRY: Duration = Duration::from_secs(30);
+/// 저장한 토큰을 읽지 못했을 때 다시 읽기까지의 간격. macOS는 읽을 때마다 허락을 물을 수 있다.
+const SECRET_RETRY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 * 60 });
 /// 새로 조회해서 답할 때 이만큼 지나면 읽은 데까지 답한다.
 const ANSWER_WAIT: Duration = Duration::from_secs(60);
 /// "입력 중" 표시는 5초쯤 지나면 사라진다.
@@ -176,10 +178,10 @@ impl Monitor {
         target.map_or(Ok(()), |target| target.send(&config, phone::TEST_TEXT))
     }
 
-    /// 텔레그램 봇의 토큰을 확인한다. 봇에게 말을 건 사람이 있으면 저장할 값도 돌려준다.
-    pub fn find_telegram(&self, token: &str) -> Result<telegram::Bot, String> {
+    /// 텔레그램 봇의 토큰을 확인한다. 봇에게 `code`를 보낸 사람이 있으면 저장할 값도 돌려준다.
+    pub fn find_telegram(&self, token: &str, code: &str) -> Result<telegram::Bot, String> {
         let base = self.shared.lock().config.phone_base.clone();
-        telegram::connect(base.as_deref(), token, phone::TIMEOUT)
+        telegram::connect(base.as_deref(), token, code, phone::TIMEOUT)
     }
 
     /// 도구를 설치하고 로그인하게 한다. 끝나거나 취소할 때까지 몇 분이고 돌아오지 않는다.
@@ -355,11 +357,19 @@ impl Shared {
         let shared = Arc::downgrade(self);
         thread::spawn(move || {
             let subject = "텔레그램으로 질문 받기";
-            let Some(secret) = (config.secret)(telegram::SECRET) else {
-                return log::write(format_args!("{subject}: 저장한 토큰을 찾지 못함"));
+            let connected = || listening.strong_count() > 0;
+            let secret = loop {
+                if let Some(secret) = (config.secret)(telegram::SECRET) {
+                    break secret;
+                }
+                log::change(subject, "저장한 토큰을 읽지 못함");
+                thread::sleep(SECRET_RETRY);
+                if !connected() {
+                    return;
+                }
             };
             let mut listener = Listener::new(config.phone_base, secret);
-            while listening.strong_count() > 0 {
+            while connected() {
                 let question = match listener.wait(phone::TIMEOUT) {
                     Ok(question) => question,
                     Err(error) => {
@@ -369,25 +379,35 @@ impl Shared {
                         continue;
                     }
                 };
-                // 기다리는 동안 연결을 해제했을 수 있다.
                 if let Some(question) = question
-                    && listening.strong_count() > 0
                     && let Some(shared) = shared.upgrade()
                 {
-                    let result = shared.answer(question, &listener);
-                    log::write(format_args!("텔레그램 {question:?}에 답함: {result:?}"));
+                    let text = shared.answer(question, connected, || {
+                        listener.show_typing(phone::TIMEOUT);
+                    });
+                    // 질문을 기다리거나 새로 조회하는 동안 연결을 해제했을 수 있다.
+                    if connected() {
+                        let result = listener.answer(&text, phone::TIMEOUT);
+                        log::write(format_args!("텔레그램 {question:?}에 답함: {result:?}"));
+                    }
                 }
                 thread::sleep(TICK);
             }
         });
     }
 
-    fn answer(self: &Arc<Self>, question: Question, listener: &Listener) -> Result<(), String> {
+    /// 새로 조회하는 동안에는 `connected`인지 확인하고 `show_typing`을 되풀이해 부른다.
+    fn answer(
+        self: &Arc<Self>,
+        question: Question,
+        connected: impl Fn() -> bool,
+        show_typing: impl Fn(),
+    ) -> String {
         if question == Question::Refresh {
             self.refresh();
             let started = Instant::now();
             let mut typing_at = Duration::ZERO;
-            while started.elapsed() < ANSWER_WAIT {
+            while connected() && started.elapsed() < ANSWER_WAIT {
                 // 아래에서 기다리는 동안 잠금을 쥐고 있으면 화면이 멈춘다.
                 let state = self.lock();
                 let is_pending = |one: &Provider| state.tracker.schedule.is_pending(*one);
@@ -397,13 +417,13 @@ impl Shared {
                     break;
                 }
                 if started.elapsed() >= typing_at {
-                    listener.show_typing(phone::TIMEOUT);
+                    show_typing();
                     typing_at = started.elapsed() + TYPING_EVERY;
                 }
                 thread::sleep(CONNECT_POLL);
             }
         }
-        let text = match question {
+        match question {
             Question::Help => answer::HELP.to_owned(),
             Question::Usage | Question::Refresh => {
                 let now = unix_now();
@@ -412,8 +432,7 @@ impl Shared {
                 let exhausts_at = |provider: &str, id: &str| tracker.exhausts_at(provider, id, now);
                 answer::usage(tracker.shown(), exhausts_at, now, &TimeZone::system())
             }
-        };
-        listener.answer(&text, phone::TIMEOUT)
+        }
     }
 
     fn publish(self: &Arc<Self>, mut state: MutexGuard<'_, State>, now: i64) {
@@ -483,7 +502,12 @@ impl Shared {
                 if result.is_ok() {
                     log::write("휴대폰으로 알림");
                     let mut state = shared.lock();
-                    state.recent.finish_sending(&unsent, PhoneStatus::Sent);
+                    let told = match target {
+                        // 글에 도구 이름이 없어, 보내는 동안 확인한 다른 도구도 이미 알린 셈이다.
+                        Target::Ntfy { .. } => state.recent.told_by(&unsent),
+                        Target::Telegram => unsent.clone(),
+                    };
+                    state.recent.finish_sending(&told, PhoneStatus::Sent);
                 }
                 failed |= result.is_err();
             }
@@ -973,6 +997,75 @@ mod tests {
     }
 
     #[test]
+    fn ntfy_is_told_once_even_if_another_tool_is_checked_while_sending() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, requests) = std::sync::mpsc::channel();
+        let (finish, finished) = std::sync::mpsc::channel::<()>();
+        let base = crate::api::tests::serve(move |request| {
+            sender.send(request).unwrap();
+            let _ = finished.recv();
+            Some(("200 OK", "{}".to_owned()))
+        });
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        config.phone_base = Some(base);
+        let settings = Settings {
+            phone_alerts: true,
+            phone_app: PhoneApp::Ntfy,
+            phone_topic: Some("ai-test".into()),
+            ..Settings::default()
+        };
+        let monitor = Monitor::start(config, &settings, |_| {}).unwrap();
+        let shared = &monitor.shared;
+        let now = unix_now();
+        let record = |alert| {
+            let mut state = shared.lock();
+            state.record(&[alert], now);
+            shared.tell_phone(&mut state, now);
+        };
+        let codex = reset_alert(now);
+        record(codex.clone());
+        requests.recv_timeout(Duration::from_secs(10)).unwrap();
+        record(Alert {
+            provider: "claude-code".into(),
+            ..codex
+        });
+        drop(finish);
+        thread::sleep(Duration::from_millis(1500));
+        assert!(requests.try_recv().is_err(), "같은 소식을 두 번 보냄");
+        let phone = monitor.recent_alerts().into_iter().map(|sent| sent.phone);
+        assert_eq!(phone.collect::<Vec<_>>(), [Some(PhoneStatus::Sent); 2]);
+    }
+
+    #[test]
+    fn a_token_that_could_not_be_read_once_is_read_again() {
+        use crate::phone::telegram::tests::{TOKEN, bot, message};
+        static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (base, requests) = bot(vec!["200 OK"], Arc::clone(&asked));
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().join("data");
+        config.locator = Locator::only(dir.path());
+        config.phone_base = Some(base);
+        config.secret = |_| {
+            let read_before = READS.fetch_add(1, Ordering::Relaxed) > 0;
+            read_before.then(|| ApiKey::parse(&format!("{TOKEN}/42")))?
+        };
+        let settings = Settings {
+            phone_alerts: true,
+            telegram_bot: Some("my_usage_bot".into()),
+            ..Settings::default()
+        };
+        let _monitor = Monitor::start(config, &settings, |_| {}).unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        asked.lock().unwrap().push(message(42, "private", "/help"));
+        let answer = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(answer.contains("/usage 지금 사용량 보기"), "{answer}");
+    }
+
+    #[test]
     fn telegram_is_told_about_each_tool_that_reset_together() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = Config::from_env().unwrap();
@@ -1023,7 +1116,7 @@ mod tests {
             cd "$(dirname "$0")"
             case "$1" in
             auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}';;
-            *) echo >> polls; echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","group":"session","percent":'$((20 + $(wc -l < polls)))',"resets_at":null,"scope":null}]}}}';;
+            *) sleep 0.5; echo >> polls; echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","group":"session","percent":'$((20 + $(wc -l < polls)))',"resets_at":null,"scope":null}]}}}';;
             esac
         "#;
         std::fs::write(&path, script).unwrap();
@@ -1062,6 +1155,18 @@ mod tests {
         assert!(typing.contains("/sendChatAction "), "{typing}");
         let answer = requests.recv_timeout(wait).unwrap();
         assert!(answer.contains("- 5시간: 사용 22%"), "{answer}");
+
+        // 조회하는 동안 껐으면 답을 보내지 않는다.
+        ask(42, "/refresh");
+        let typing = requests.recv_timeout(wait).unwrap();
+        assert!(typing.contains("/sendChatAction "), "{typing}");
+        settings.phone_alerts = false;
+        monitor.apply(&settings);
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(requests.try_recv().ok(), None, "조회하는 동안 껐는데 답함");
+        settings.phone_alerts = true;
+        monitor.apply(&settings);
+        thread::sleep(Duration::from_millis(1500));
 
         // 설정 화면에서 휴대폰 알림이 사라지면 답하지도 않아야 한다.
         settings.reset_alerts = ResetAlerts::Off;

@@ -3,7 +3,7 @@
 use jiff::tz::TimeZone;
 
 use crate::snapshot::{Period, Reason, Source, Status, Unit, UsageSnapshot, UsageWindow};
-use crate::words::{clock, full, label, local, provider_name, what_to_do};
+use crate::words::{clock, full, label, local, percent, provider_name, what_to_do};
 
 pub(crate) const HELP: &str = "/usage 지금 사용량 보기
 /refresh 새로 조회해서 보기
@@ -73,7 +73,7 @@ fn note(snapshot: &UsageSnapshot) -> Option<&'static str> {
 
 fn limit(window: &UsageWindow, now: i64, when: impl Fn(i64) -> String) -> String {
     let used = match window.used_percent {
-        Some(used) => format!("사용 {used:.0}%"),
+        Some(used) => format!("사용 {}", percent(used)),
         None => "—".to_owned(),
     };
     let reset = window.resets_at.map(|at| {
@@ -177,8 +177,9 @@ mod tests {
         claude.windows[0].resets_at = Some(now + 5580);
         claude.windows[1].resets_at = Some(now + 4 * DAY + 3 * HOUR);
         let codex = expected("codex/both-windows-with-credits");
+        claude.windows[1].used_percent = Some(40.5);
         let text = usage(
-            &[claude.clone(), codex],
+            &[claude, codex],
             |provider, id| (provider == "claude-code" && id == "five_hour").then_some(now + 1800),
             now,
             &TimeZone::UTC,

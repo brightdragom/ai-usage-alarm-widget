@@ -24,9 +24,9 @@
 | `get_connection` | 없음 | `"connected"`, `"replaces_command"`, `"not_connected"`. Claude Code statusline의 연결 상태 |
 | `set_connected` | `connected` | 바뀐 뒤의 연결 상태 |
 | `test_phone_alert` | 없음 | 없음. 휴대폰에 시험 알림을 보낸다. `phoneAlerts`가 꺼져 있거나 연결하지 않았으면 아무것도 하지 않는다 |
-| `connect_telegram` | `token` | 토큰이 가리키는 봇의 아이디(`@` 없이). 봇에게 말을 건 사람이 있으면 인사를 보내고 연결한 뒤 `settings-changed`로 알린다. 아직 없으면 2초쯤 기다렸다가 돌아오므로, 화면은 연결될 때까지 되풀이해 부른다. 토큰은 OS 보안 저장소에만 두고 다시 돌려주지 않는다. 연결한 동안에는 그 대화에서 온 `/usage`와 `/refresh`에 사용량을 답한다 |
+| `connect_telegram` | `token`, `code` | 토큰이 가리키는 봇의 아이디(`@` 없이). 봇에게 `code`를 보낸 사람이 있으면 그 대화에 인사를 보내고 연결한 뒤 `settings-changed`로 알린다. 아직 없으면 2초쯤 기다렸다가 돌아오므로, 화면은 연결될 때까지 되풀이해 부른다. `code`는 화면이 연결할 때마다 새로 만들어 보여주는 숫자 여섯 자리다. 봇의 아이디를 아는 다른 사람의 대화가 연결되지 않게 한다. 토큰은 OS 보안 저장소에만 두고 다시 돌려주지 않는다. 연결한 동안에는 그 대화에서 온 `/usage`와 `/refresh`에 사용량을 답한다 |
 | `disconnect_telegram` | 없음 | 바뀐 `Settings`. 저장한 토큰을 지운다 |
-| `open_telegram` | `name` | 없음. 텔레그램에서 그 이름과 대화하는 페이지를 브라우저로 연다 |
+| `open_telegram` | `name`, `code` | 없음. 텔레그램에서 그 이름과 대화하는 페이지를 브라우저로 연다. `code`가 `null`이 아니면 **시작**을 누를 때 봇에게 `/start 번호`가 간다 |
 | `open_settings` | 없음 | 없음. 이미 열려 있으면 앞으로 가져온다 |
 | `get_version` | 없음 | 앱의 버전. `"0.2.0"` 같은 문자열 |
 | `fit_widget` | `width`, `height` | 없음. 위젯 창의 크기를 내용에 맞춘다. 화면 밖으로 나가지 않게 자리도 옮긴다 |

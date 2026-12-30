@@ -28,6 +28,11 @@ pub fn label(window: &UsageWindow) -> String {
     }
 }
 
+/// 위젯과 같은 숫자가 나오게 반올림한다. `{:.0}`은 80.5를 80으로 만든다.
+pub fn percent(used: f64) -> String {
+    format!("{:.0}%", used.round())
+}
+
 /// 다시 읽으려면 할 일. 화면의 버튼 이름과 맞춘다.
 pub fn what_to_do(provider: &str, reason: Reason) -> &'static str {
     let is_api = Provider::from_id(provider).is_some_and(Provider::is_api);

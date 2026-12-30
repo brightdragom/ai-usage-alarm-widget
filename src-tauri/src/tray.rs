@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
-use usage_core::words::{label, provider_name, time};
+use usage_core::words::{label, percent, provider_name, time};
 use usage_core::{Reason, Status, UsageSnapshot, UsageWindow, log};
 
 use crate::app::{self, App};
@@ -117,7 +117,7 @@ fn line(snapshot: &UsageSnapshot, zone: &TimeZone) -> Option<String> {
         .iter()
         .filter(|window| !window.disabled)
         .map(|window| match window.used_percent {
-            Some(used) => format!("{} {used:.0}%", label(window)),
+            Some(used) => format!("{} {}", label(window), percent(used)),
             None => format!("{} —", label(window)),
         })
         .collect();
@@ -161,17 +161,17 @@ impl Tightest<'_> {
     /// 자리가 좁아 측정 시각은 도움말과 메뉴에서 보여준다.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn title(&self) -> String {
-        let used = self.used;
+        let used = percent(self.used);
         if self.snapshot.status == Status::Ok {
-            format!("{used:.0}%")
+            used
         } else {
-            format!("{used:.0}% (이전 값)")
+            format!("{used} (이전 값)")
         }
     }
 
     fn tooltip(&self, zone: TimeZone) -> String {
         let name = provider_name(&self.snapshot.provider);
-        let text = format!("{name} {} 사용 {:.0}%", label(self.window), self.used);
+        let text = format!("{name} {} 사용 {}", label(self.window), percent(self.used));
         match measured_at(self.snapshot, &zone) {
             Some(at) => format!("{text} · {at}"),
             None => text,

@@ -200,14 +200,14 @@ pub fn test_phone_alert(app: State<'_, App>) -> Result<()> {
     app.monitor().map_or(Ok(()), Monitor::test_phone)
 }
 
-/// 봇의 아이디를 돌려준다. 봇에게 말을 건 사람이 있으면 연결까지 마친다. 화면은 그때까지 되풀이해 부른다.
+/// 봇의 아이디를 돌려준다. 봇에게 `code`를 보낸 사람이 있으면 연결까지 마친다. 화면은 그때까지 되풀이해 부른다.
 #[tauri::command(async)]
-pub fn connect_telegram(app: AppHandle, token: &str) -> Result<String> {
+pub fn connect_telegram(app: AppHandle, token: &str, code: &str) -> Result<String> {
     let bot = app
         .state::<App>()
         .monitor()
         .ok_or("앱이 아직 시작하는 중입니다")?
-        .find_telegram(token)?;
+        .find_telegram(token, code)?;
     if let Some(secret) = bot.secret {
         secret::save(TELEGRAM_SECRET, &secret)?;
         app::update_settings(&app, |settings| {
@@ -226,8 +226,8 @@ pub fn disconnect_telegram(app: AppHandle) -> Result<Settings> {
 }
 
 #[tauri::command(async)]
-pub fn open_telegram(name: &str) -> Result<()> {
-    let link = telegram_link(name).ok_or("모르는 봇입니다")?;
+pub fn open_telegram(name: &str, code: Option<&str>) -> Result<()> {
+    let link = telegram_link(name, code).ok_or("모르는 봇입니다")?;
     open::that_detached(link).map_err(|_| "브라우저를 열지 못했습니다".to_owned())
 }
 

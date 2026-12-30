@@ -12,6 +12,8 @@ use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::api;
+use crate::collect::unix_now;
+use crate::log;
 use crate::secret::ApiKey;
 
 /// 보안 저장소에 두는 이름. 토큰과 대화 번호를 `토큰/번호`로 함께 둔다. 번호는 사용자의 계정 ID다.
@@ -24,6 +26,10 @@ const LONG_POLL_SECS: &str = "2";
 const HELLO_TEXT: &str = "AI Usage Widget과 연결했습니다. 한도가 초기화되면 여기로 알려 드립니다. /usage를 보내면 지금 사용량을 답합니다";
 /// 질문을 기다릴 때 한 번에 이만큼 기다린다. 연결을 해제해도 이만큼은 요청이 남아 있을 수 있다.
 const LISTEN_SECS: u64 = 25;
+/// 이만큼 지난 질문에는 답하지 않는다. 절전에서 깨어난 뒤 몇 시간 전의 질문에 답하면 뜬금없다.
+const OLD_QUESTION_SECS: i64 = 10 * 60;
+/// 연결할 때 화면에 보여주고 대화에서 확인하는 번호의 길이.
+const CODE_LENGTH: usize = 6;
 /// 봇과의 대화에서 메뉴로 보이는 명령.
 const COMMANDS: &str = r#"[{"command":"usage","description":"지금 사용량 보기"},{"command":"refresh","description":"새로 조회해서 보기"}]"#;
 
@@ -32,12 +38,13 @@ const COMMANDS: &str = r#"[{"command":"usage","description":"지금 사용량 �
 pub struct Bot {
     /// `@` 없는 아이디.
     pub name: String,
-    /// 봇에게 말을 건 사람이 있으면 보안 저장소에 둘 값. 없으면 아직 연결할 수 없다.
+    /// 화면의 번호를 보낸 사람이 있으면 보안 저장소에 둘 값. 없으면 아직 연결할 수 없다.
     pub secret: Option<ApiKey>,
 }
 
 #[derive(Deserialize)]
 struct Response<T> {
+    ok: bool,
     result: T,
 }
 
@@ -56,6 +63,7 @@ struct Update {
 struct Message {
     from: Option<Sender>,
     chat: Chat,
+    date: i64,
     text: Option<String>,
 }
 
@@ -92,16 +100,33 @@ pub(crate) fn is_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// 브라우저에서 열면 텔레그램의 그 대화로 이어지는 주소.
-pub fn link(name: &str) -> Option<String> {
-    is_name(name).then(|| format!("https://t.me/{name}"))
+fn is_code(code: &str) -> bool {
+    code.len() == CODE_LENGTH && code.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// 토큰을 확인하고, 봇에게 말을 건 사람이 있으면 인사를 보낸다.
+/// 브라우저에서 열면 텔레그램의 그 대화로 이어지는 주소.
+/// `code`가 있으면 **시작**을 누를 때 봇에게 `/start 번호`가 간다(<https://core.telegram.org/bots/features#deep-linking>).
+pub fn link(name: &str, code: Option<&str>) -> Option<String> {
+    let link = is_name(name).then(|| format!("https://t.me/{name}"))?;
+    match code {
+        Some(code) => is_code(code).then(|| format!("{link}?start={code}")),
+        None => Some(link),
+    }
+}
+
+/// 토큰을 확인하고, 화면의 번호를 보낸 사람이 있으면 그 대화에 인사를 보낸다.
 ///
-/// 새로 만든 봇의 아이디는 만든 사람만 안다. 다른 사람이 먼저 말을 걸었더라도 사용자가 나중에 걸면 그쪽을 고른다.
+/// 봇의 아이디를 아는 사람은 누구나 말을 걸 수 있다. 번호를 확인하지 않으면 남의 대화에 사용량을 답하게 된다.
 /// 받은 메시지를 읽었다고 표시하지 않으므로(`offset`) 되풀이해 불러도 된다.
-pub(crate) fn connect(base: Option<&str>, text: &str, timeout: Duration) -> Result<Bot, String> {
+pub(crate) fn connect(
+    base: Option<&str>,
+    text: &str,
+    code: &str,
+    timeout: Duration,
+) -> Result<Bot, String> {
+    if !is_code(code) {
+        return Err("연결 번호가 잘못됐습니다. 다시 눌러 주세요".into());
+    }
     let token = token(text).ok_or(
         "토큰이 아닙니다. BotFather가 보낸 메시지에서 숫자로 시작하는 토큰을 복사해 주세요",
     )?;
@@ -117,7 +142,10 @@ pub(crate) fn connect(base: Option<&str>, text: &str, timeout: Duration) -> Resu
         .rev()
         .filter_map(|update| update.message)
         .find(|message| {
-            message.chat.kind == "private" && !message.from.as_ref().is_some_and(|from| from.is_bot)
+            let text = message.text.as_deref().unwrap_or_default();
+            message.chat.kind == "private"
+                && !message.from.as_ref().is_some_and(|from| from.is_bot)
+                && text.split_whitespace().any(|word| word == code)
         })
         .map(|message| message.chat.id);
     let secret = chat.and_then(|chat| ApiKey::parse(&format!("{token}/{chat}")));
@@ -206,6 +234,10 @@ impl Listener {
                 && message.chat.kind == "private"
                 && message.chat.id.to_string() == chat
             {
+                if unix_now() - message.date > OLD_QUESTION_SECS {
+                    log::write("텔레그램 질문이 오래되어 답하지 않음");
+                    continue;
+                }
                 question = Some(Question::new(&message.text.unwrap_or_default()));
             }
         }
@@ -261,6 +293,7 @@ fn call<T: DeserializeOwned>(
     body.read_to_string()
         .ok()
         .and_then(|body| serde_json::from_str::<Response<T>>(&body).ok())
+        .filter(|response| response.ok)
         .map(|response| response.result)
         .ok_or_else(|| "텔레그램의 응답을 이해하지 못했습니다".into())
 }
@@ -285,14 +318,17 @@ pub(crate) mod tests {
     pub(crate) fn message(id: i64, kind: &str, text: &str) -> String {
         let is_bot = id == BOT;
         format!(
-            r#"{{"update_id":{{n}},"message":{{"message_id":1,"from":{{"id":{id},"is_bot":{is_bot},"first_name":"이름"}},"chat":{{"id":{id},"type":"{kind}"}},"date":1,"text":"{text}"}}}}"#
+            r#"{{"update_id":{{n}},"message":{{"message_id":1,"from":{{"id":{id},"is_bot":{is_bot},"first_name":"이름"}},"chat":{{"id":{id},"type":"{kind}"}},"date":{},"text":"{text}"}}}}"#,
+            unix_now()
         )
     }
 
     const BOT: i64 = 8;
 
+    const CODE: &str = "048213";
+
     fn started(id: i64, kind: &str) -> String {
-        message(id, kind, "/start").replace("{n}", "1")
+        message(id, kind, &format!("/start {CODE}")).replace("{n}", "1")
     }
 
     /// 봇 서버를 흉내 낸다. `asked`에 넣은 메시지를 봇에게 주고, 봇이 보낸 것만 돌려준다.
@@ -355,17 +391,23 @@ pub(crate) mod tests {
         }
         let slash = format!("{TOKEN}/../getMe");
         assert_eq!(token(&slash), None);
-        assert_eq!(link("BotFather").as_deref(), Some("https://t.me/BotFather"));
-        assert_eq!(link("a/../b"), None);
+        let bot_father = link("BotFather", None);
+        assert_eq!(bot_father.as_deref(), Some("https://t.me/BotFather"));
+        let mine = link("my_bot", Some(CODE));
+        assert_eq!(mine.as_deref(), Some("https://t.me/my_bot?start=048213"));
+        assert_eq!(link("a/../b", None), None);
+        assert_eq!(link("my_bot", Some("1&b=2")), None);
     }
 
     #[test]
     fn waits_until_someone_talks_to_the_bot() {
         let group = started(-5, "group");
         let other = r#"{"update_id":2,"my_chat_member":{}}"#;
-        let updates = format!(r#"{{"ok":true,"result":[{group},{other}]}}"#);
+        // 번호를 모르는 사람이 말을 걸었다.
+        let stranger = message(7, "private", "/start 111111").replace("{n}", "3");
+        let updates = format!(r#"{{"ok":true,"result":[{group},{other},{stranger}]}}"#);
         let (base, requests) = server(vec![ok(ME), ok(&updates)]);
-        let bot = connect(Some(&base), TOKEN, TIMEOUT).unwrap();
+        let bot = connect(Some(&base), TOKEN, CODE, TIMEOUT).unwrap();
         assert_eq!(bot.name, "my_usage_bot");
         assert!(bot.secret.is_none());
         let first = requests.recv().unwrap();
@@ -383,16 +425,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn greets_the_last_person_and_can_send_again() {
-        let (stranger, bot, user) = (
-            started(7, "private"),
-            started(BOT, "private"),
-            started(42, "private"),
-        );
-        let updates = format!(r#"{{"ok":true,"result":[{stranger},{user},{bot}]}}"#);
+    fn greets_who_sent_the_code_and_can_send_again() {
+        let stranger = |text| message(7, "private", text).replace("{n}", "1");
+        let (user, bot) = (started(42, "private"), started(BOT, "private"));
+        let (early, late) = (stranger("/start"), stranger("/usage"));
+        let updates = format!(r#"{{"ok":true,"result":[{early},{user},{bot},{late}]}}"#);
         let sent = ok(r#"{"ok":true,"result":{"message_id":2}}"#);
         let (base, requests) = server(vec![ok(ME), ok(&updates), sent.clone(), sent]);
-        let secret = connect(Some(&base), TOKEN, TIMEOUT)
+        let secret = connect(Some(&base), TOKEN, CODE, TIMEOUT)
             .unwrap()
             .secret
             .unwrap();
@@ -427,7 +467,14 @@ pub(crate) mod tests {
                 (12, message(42, "group", "/refresh")),
                 (13, from(7, "/refresh")),
             ]),
-            updates(&[(14, from(7, "/usage"))]),
+            // 절전하는 동안 온 질문.
+            updates(&[
+                (
+                    13,
+                    from(42, "/usage").replace(r#""date":"#, r#""date":1,"was":"#),
+                ),
+                (14, from(7, "/usage")),
+            ]),
             updates(&[(15, from(42, "/refresh")), (16, from(42, "안녕"))]),
             // 일주일 넘게 메시지가 없으면 번호가 더 작아질 수 있다.
             updates(&[(3, from(42, "/refresh"))]),
@@ -475,26 +522,37 @@ pub(crate) mod tests {
             ("200 OK", "이해하지 못했습니다"),
         ] {
             let (base, _requests) = server(vec![(status, "{}".to_owned())]);
-            let error = connect(Some(&base), TOKEN, TIMEOUT).unwrap_err();
+            let error = connect(Some(&base), TOKEN, CODE, TIMEOUT).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
-        let error = connect(Some("http://127.0.0.1:1"), TOKEN, TIMEOUT).unwrap_err();
+        let error = connect(Some("http://127.0.0.1:1"), TOKEN, CODE, TIMEOUT).unwrap_err();
         assert!(
             error.contains("연결하지 못했습니다") && !error.contains("test-token"),
             "{error}"
         );
         assert!(
-            connect(None, "토큰", TIMEOUT)
+            connect(None, "토큰", CODE, TIMEOUT)
                 .unwrap_err()
                 .contains("토큰이 아닙니다")
         );
+        for code in ["", "12345", "12345a", "1234567"] {
+            let error = connect(None, TOKEN, code, TIMEOUT).unwrap_err();
+            assert!(error.contains("연결 번호"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_in_the_body_is_not_taken_as_sent() {
+        let (base, _requests) = server(vec![ok(r#"{"ok":false,"result":null}"#)]);
+        let secret = ApiKey::parse(&format!("{TOKEN}/42")).unwrap();
+        assert!(send(Some(&base), &secret, "글", TIMEOUT).is_err());
     }
 
     /// 실제 서버에 가짜 토큰을 보내 주소와 TLS를 확인한다. `cargo test -p usage-core -- --ignored`
     #[test]
     #[ignore = "네트워크가 필요하다"]
     fn the_real_server_rejects_a_fake_token() {
-        let error = connect(None, TOKEN, Duration::from_secs(20)).unwrap_err();
+        let error = connect(None, TOKEN, CODE, Duration::from_secs(20)).unwrap_err();
         assert!(error.contains("토큰이 맞지 않습니다"), "{error}");
     }
 }

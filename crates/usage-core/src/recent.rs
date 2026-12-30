@@ -69,7 +69,12 @@ impl Recent {
     /// 다 넣은 뒤에 `save`를 불러야 파일에 남는다.
     pub fn push(&mut self, item: SentAlert) {
         self.items.push(item);
-        self.items.drain(..self.items.len().saturating_sub(KEPT));
+        while self.items.len() > KEPT {
+            // 휴대폰으로 아직 보내지 못한 소식은 밀어내지 않는다.
+            let done = |item: &SentAlert| item.phone != Some(PhoneStatus::Sending);
+            self.items
+                .remove(self.items.iter().position(done).unwrap_or(0));
+        }
     }
 
     /// 휴대폰으로 아직 보내지 못한 소식.
@@ -90,6 +95,20 @@ impl Recent {
             }
             .filter(|phone| matches!(phone, Sending | Sent | Scheduled))
         })
+    }
+
+    /// `sent`를 보내는 동안 늦게 확인한, 같은 때 초기화된 다른 한도의 소식까지 고른다.
+    pub fn told_by(&self, sent: &[SentAlert]) -> Vec<SentAlert> {
+        let at = |one: &SentAlert| match one.alert.kind {
+            AlertKind::Reset { at, .. } => at,
+            _ => None,
+        };
+        let mut told = self.unsent();
+        told.retain(|one| {
+            sent.contains(one)
+                || at(one).is_some() && sent.iter().any(|sent| same_period(at(sent), at(one)))
+        });
+        told
     }
 
     /// 보내는 동안 새로 들어온 소식은 그대로 두게 끝난 것만 준다.
@@ -120,6 +139,18 @@ impl Recent {
 mod tests {
     use super::*;
     use crate::snapshot::UsageWindow;
+
+    #[test]
+    fn an_unsent_reset_is_kept_however_many_alerts_follow() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recent = Recent::load(dir.path());
+        recent.push(reset(1, Some(PhoneStatus::Sending)));
+        for at in 2..40 {
+            recent.push(reset(at, None));
+        }
+        assert_eq!(recent.list().len(), KEPT);
+        assert_eq!(recent.unsent().len(), 1);
+    }
 
     fn reset(at: i64, phone: Option<PhoneStatus>) -> SentAlert {
         SentAlert {

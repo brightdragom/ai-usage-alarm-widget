@@ -191,7 +191,7 @@ New-Item -ItemType Directory -Force "$work\bin" | Out-Null
 $soon = [DateTimeOffset]::UtcNow.AddMinutes(80)
 $later = [DateTimeOffset]::UtcNow.AddHours(20)
 # ntfy와 텔레그램 서버를 대신해 받은 것을 한 줄씩 적는다. 시험할 때마다 외부로 보내지 않는다.
-# 봇에게 말을 건 것처럼 하려면 $botStarted 파일을, 사용량을 물은 것처럼 하려면 $botAsked 파일을 만든다.
+# 봇에게 말을 건 것처럼 하려면 $botStarted 파일에 화면의 연결 번호를 적고, 사용량을 물은 것처럼 하려면 $botAsked 파일을 만든다.
 $env:AI_USAGE_WIDGET_PHONE_URL = 'http://127.0.0.1:18080'
 $phoneLog = "$work\phone.txt"
 New-Item -ItemType File -Force $phoneLog | Out-Null
@@ -210,10 +210,10 @@ $phoneServer = Start-Job -ArgumentList $phoneLog, $botStarted, $botAsked {
         $result = '{}'
         if ($path.EndsWith('/getMe')) { $result = '{"username":"my_usage_bot"}' }
         elseif ($path.EndsWith('/getUpdates')) {
-            $message = '{"update_id":ID,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"text":"TEXT"}}'
+            $message = '{"update_id":ID,"message":{"from":{"id":42,"is_bot":false},"chat":{"id":42,"type":"private"},"date":DATE,"text":"TEXT"}}'.Replace('DATE', [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
             $next = if ($body -match 'offset=(\d+)') { [int]$Matches[1] } else { 0 }
             $messages = @(
-                if ($next -le 1 -and (Test-Path $started)) { $message.Replace('ID', '1').Replace('TEXT', '/start') }
+                if ($next -le 1 -and (Test-Path $started)) { $message.Replace('ID', '1').Replace('TEXT', "/start $(Get-Content $started)") }
                 if ($next -le 2 -and (Test-Path $asked)) { $message.Replace('ID', '2').Replace('TEXT', '/usage') }
             )
             $result = "[$($messages -join ',')]"
@@ -431,7 +431,13 @@ Check '텔레그램 봇에게 말을 걸면 연결되고, 토큰은 자격 증�
     Wait-Text $settingsTitle '@my_usage_bot을 열고 시작을 누르세요'
     if ((Settings).telegramBot) { throw '봇에게 말을 걸기 전에 연결함' }
     Capture 'telegram' | ForEach-Object Dispose
-    New-Item -ItemType File $botStarted | Out-Null
+    $code = [regex]::Match((Text $settingsTitle), '(?<!\d)\d{6}(?!\d)').Value
+    if (-not $code) { throw '연결 번호가 보이지 않음' }
+    # 번호를 모르는 사람이 먼저 말을 걸면 연결하지 않는다.
+    Set-Content $botStarted ($code -eq '111111' ? '222222' : '111111')
+    Start-Sleep 5
+    if ((Settings).telegramBot) { throw '번호가 다른데 연결함' }
+    Set-Content $botStarted $code
     Wait-Text $settingsTitle '@my_usage_bot에 연결되어 있습니다'
     $stored = Stored-Secret 'telegram'
     if (-not $stored) { throw '자격 증명 관리자에 없음' }

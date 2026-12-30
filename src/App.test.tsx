@@ -439,7 +439,7 @@ test("텔레그램 봇을 연결하고, 시작을 누를 때까지 기다리고,
   }, "settings");
 
   fireEvent.click(await screen.findByRole("button", { name: "BotFather 열기" }));
-  expect(openTelegram).toHaveBeenLastCalledWith("BotFather");
+  expect(openTelegram).toHaveBeenLastCalledWith("BotFather", null);
   const token = screen.getByLabelText<HTMLInputElement>("텔레그램 봇 토큰");
   expect(token.type).toBe("password");
   expect(buttonNamed("텔레그램 연결").disabled).toBe(true);
@@ -451,7 +451,9 @@ test("텔레그램 봇을 연결하고, 시작을 누를 때까지 기다리고,
   expect(await screen.findByText(/@my_usage_bot을 열고 시작을 누르세요/)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(buttonNamed("내 봇 열기"));
-  expect(openTelegram).toHaveBeenLastCalledWith("my_usage_bot");
+  const code = screen.getByText(/^\d{6}$/).textContent;
+  expect(openTelegram).toHaveBeenLastCalledWith("my_usage_bot", code);
+  expect(connectTelegram).toHaveBeenLastCalledWith("test-token", code);
 
   // 취소하면 더 묻지 않는다.
   fireEvent.click(buttonNamed("텔레그램 연결 취소"));
@@ -461,10 +463,11 @@ test("텔레그램 봇을 연결하고, 시작을 누를 때까지 기다리고,
 
   fireEvent.click(buttonNamed("텔레그램 연결"));
   await screen.findByText(/시작을 누르세요/);
+  const newCode = screen.getByText(/^\d{6}$/).textContent;
   started = true;
   expect(await screen.findByText("@my_usage_bot에 연결되어 있습니다.", {}, { timeout: 3000 })).toBeTruthy();
   expect(screen.getByText("/usage")).toBeTruthy();
-  expect(connectTelegram).toHaveBeenLastCalledWith("test-token");
+  expect(connectTelegram).toHaveBeenLastCalledWith("test-token", newCode);
   expect(document.body.innerHTML).not.toContain("test-token");
   fireEvent.click(buttonNamed("시험 알림 보내기"));
   expect(await screen.findByText("보냈습니다. 휴대폰을 확인하세요.")).toBeTruthy();
