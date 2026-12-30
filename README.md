@@ -30,25 +30,27 @@ Claude는 웹과 데스크톱 앱에서 쓴 것까지, ChatGPT는 Codex와 함�
 
 ### 설치 파일로 설치하기
 
-1. [**다운로드 페이지**](https://github.com/brightdragom/ai-usage-widget/releases/latest)에서 설치 파일을 받아 [설치합니다](docs/install.md).
+1. [**다운로드 페이지**](https://github.com/brightdragom/ai-usage-alarm-widget/releases/latest)에서 설치 파일을 받아 [설치합니다](docs/install.md).
 2. 위젯을 엽니다. 이미 쓰고 있는 도구는 스스로 찾아 표시합니다.
 3. 처음이면 위젯에서 도구 옆의 **로그인**이나 **설치하고 로그인**을 누릅니다. 터미널은 쓰지 않아도 됩니다.
 
 ### 터미널로 설치하기
 
-터미널이 편하면 명령으로 설치하고 업데이트할 수 있습니다. 저장소가 비공개라서 [GitHub CLI](https://cli.github.com)가 필요합니다. 처음 한 번은 `gh auth login`으로 저장소를 볼 수 있는 계정에 로그인하세요.
+터미널이 편하면 명령으로 설치하고 업데이트할 수 있습니다. 언제나 최신 버전을 받습니다.
 
 Windows (PowerShell)
 
 ```powershell
-gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -O "$env:TEMP\AI-Usage-Widget.exe" --clobber
+$url = (irm https://api.github.com/repos/brightdragom/ai-usage-alarm-widget/releases/latest).assets.browser_download_url -like "*Windows.exe"
+irm "$url" -OutFile "$env:TEMP\AI-Usage-Widget.exe"
 & "$env:TEMP\AI-Usage-Widget.exe" /S /R
 ```
 
 macOS (Apple Silicon)
 
 ```bash
-gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -O /tmp/AI-Usage-Widget.dmg --clobber
+url=$(curl -fsSL https://api.github.com/repos/brightdragom/ai-usage-alarm-widget/releases/latest | grep -o '"browser_download_url": *"[^"]*macOS.dmg"' | cut -d '"' -f 4)
+curl -fsSL "$url" -o /tmp/AI-Usage-Widget.dmg
 hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget.dmg
 ditto "/Volumes/AI Usage Widget/AI Usage Widget.app" "/Applications/AI Usage Widget.app"
 hdiutil detach -quiet "/Volumes/AI Usage Widget"

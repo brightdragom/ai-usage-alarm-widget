@@ -7,6 +7,7 @@
 - [x] CI: ubuntu, macos, windows에서 `node scripts/check.cjs --strict`와 Tauri 빌드
   - 2026-12-28: 첫 실행에서 세 OS 모두 엄격 검사 10개를 통과했고, macOS(Apple Silicon) DMG와 Windows(x64) 설치 파일이 만들어졌다.
   - 2026-12-30: 비공개 저장소의 무료 제공량(한 달 $12)을 사흘 만에 다 써서 시험이 시작되지 않았다. PR과 병합 때 자동으로 돌던 것을 빼고, 새 버전을 내보낼 때만 손으로 실행한다.
+  - 2026-12-31: 저장소를 공개하고 이름을 `ai-usage-widget`에서 `ai-usage-alarm-widget`으로 바꿨다. [공개 저장소의 표준 러너는 무료](https://docs.github.com/en/billing/concepts/product-billing/github-actions)다. 자동 실행은 되살리지 않았다. 앱의 이름과 설정 폴더는 그대로다.
 - 완료 조건: 세 OS의 CI가 통과하고, Windows나 macOS에서 빈 창이 뜬다.
   - 2026-12-28: Ubuntu 24.04 컨테이너에서 엄격 모드 검증을 통과했고 창이 뜨는 것을 확인했다. Windows는 GitHub의 Windows Server 2025에서 확인했고, macOS는 GitHub의 Apple Silicon Mac에서 확인했다.
 

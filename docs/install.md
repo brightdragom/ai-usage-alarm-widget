@@ -12,7 +12,7 @@
 
 ## 1. 설치 파일 받기
 
-1. [**다운로드 페이지**](https://github.com/brightdragom/ai-usage-widget/releases/latest)를 엽니다. 이 저장소를 볼 수 있는 GitHub 계정으로 로그인해야 하며, 로그인하지 않으면 404 오류가 나옵니다.
+1. [**다운로드 페이지**](https://github.com/brightdragom/ai-usage-alarm-widget/releases/latest)를 엽니다. GitHub에 로그인하지 않아도 됩니다.
 2. **Windows용 받기**나 **Mac용 받기**를 누르면 바로 받습니다. 받은 파일의 이름에는 버전이 들어 있습니다. 0.5.5라면 다음과 같습니다. 0.5.4까지는 이름에 버전이 없습니다.
    - Windows: `AI-Usage-Widget-0.5.5-Windows.exe`
    - macOS: `AI-Usage-Widget-0.5.5-macOS.dmg`
@@ -79,12 +79,13 @@ Claude나 ChatGPT의 데스크톱 앱 안에서 같은 프로그램을 찾으면
 
 ## 터미널로 설치하고 쓰기
 
-설치 파일을 직접 여는 대신 명령으로 설치할 수 있습니다. 저장소가 비공개라서 [GitHub CLI](https://cli.github.com)가 필요합니다. 처음 한 번은 `gh auth login`으로 저장소를 볼 수 있는 계정에 로그인하세요.
+설치 파일을 직접 여는 대신 명령으로 설치할 수 있습니다. 언제나 최신 버전을 받습니다.
 
 ### Windows (PowerShell)
 
 ```powershell
-gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -O "$env:TEMP\AI-Usage-Widget.exe" --clobber
+$url = (irm https://api.github.com/repos/brightdragom/ai-usage-alarm-widget/releases/latest).assets.browser_download_url -like "*Windows.exe"
+irm "$url" -OutFile "$env:TEMP\AI-Usage-Widget.exe"
 & "$env:TEMP\AI-Usage-Widget.exe" /S /R
 ```
 
@@ -100,7 +101,8 @@ gh release download -R brightdragom/ai-usage-widget -p "*Windows.exe" -O "$env:T
 ### macOS (Apple Silicon)
 
 ```bash
-gh release download -R brightdragom/ai-usage-widget -p "*macOS.dmg" -O /tmp/AI-Usage-Widget.dmg --clobber
+url=$(curl -fsSL https://api.github.com/repos/brightdragom/ai-usage-alarm-widget/releases/latest | grep -o '"browser_download_url": *"[^"]*macOS.dmg"' | cut -d '"' -f 4)
+curl -fsSL "$url" -o /tmp/AI-Usage-Widget.dmg
 hdiutil attach -quiet -nobrowse /tmp/AI-Usage-Widget.dmg
 ditto "/Volumes/AI Usage Widget/AI Usage Widget.app" "/Applications/AI Usage Widget.app"
 hdiutil detach -quiet "/Volumes/AI Usage Widget"
@@ -119,7 +121,7 @@ open -a "AI Usage Widget"
 
 ## 업데이트
 
-자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 [다운로드 페이지](https://github.com/brightdragom/ai-usage-widget/releases/latest)에서 새 설치 파일을 받아 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다. 설정 화면 오른쪽 위에서 바뀐 버전을 확인할 수 있습니다.
+자동 업데이트는 아직 없습니다. 트레이(메뉴 막대) 아이콘에서 위젯을 **종료**하고 [다운로드 페이지](https://github.com/brightdragom/ai-usage-alarm-widget/releases/latest)에서 새 설치 파일을 받아 같은 방법으로 설치합니다. 설정과 이력은 그대로 남습니다. 설정 화면 오른쪽 위에서 바뀐 버전을 확인할 수 있습니다.
 
 Windows에서 이전 버전을 제거할지 물으면 **Do not uninstall**(제거하지 않기)을 고릅니다. 제거하는 쪽을 골랐다면 **Delete the application data**는 체크하지 마세요. 설정과 이력까지 지워집니다.
 0.2.0에서 업데이트하면서 제거하는 쪽을 고르면 **로그인할 때 자동으로 시작**이 꺼지므로 설정에서 다시 켜세요. 0.3.0부터는 어느 쪽을 골라도 유지됩니다.
@@ -141,8 +143,8 @@ Windows에서 이전 버전을 제거할지 물으면 **Do not uninstall**(제�
 설치 파일은 만들려는 운영체제에서 빌드해야 합니다. Node 24 이상, [Rust](https://rustup.rs), [Tauri 준비물](https://v2.tauri.app/start/prerequisites/)(Windows는 C++ 빌드 도구, macOS는 Xcode 명령줄 도구)이 필요합니다.
 
 ```bash
-git clone https://github.com/brightdragom/ai-usage-widget.git
-cd ai-usage-widget
+git clone https://github.com/brightdragom/ai-usage-alarm-widget.git
+cd ai-usage-alarm-widget
 npm ci
 npm run tauri build
 ```
