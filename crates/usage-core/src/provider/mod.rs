@@ -1,6 +1,5 @@
 //! 도구별 출력 해석. 여기의 함수는 프로세스를 실행하지 않는다.
 
-pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 pub mod spend;
@@ -9,28 +8,25 @@ pub mod spend;
 pub enum Provider {
     ClaudeCode,
     Codex,
-    Antigravity,
     OpenAiApi,
     ClaudeApi,
 }
 
 impl Provider {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::ClaudeCode,
         Self::Codex,
-        Self::Antigravity,
         Self::OpenAiApi,
         Self::ClaudeApi,
     ];
     /// 설치된 CLI로 조회하는 도구.
-    pub const TOOLS: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
+    pub const TOOLS: [Self; 2] = [Self::ClaudeCode, Self::Codex];
 
     /// 계약과 픽스처 폴더에서 쓰는 이름.
     pub fn id(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
-            Self::Antigravity => "antigravity",
             Self::OpenAiApi => "openai-api",
             Self::ClaudeApi => "claude-api",
         }

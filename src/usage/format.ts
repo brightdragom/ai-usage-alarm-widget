@@ -4,7 +4,6 @@ import type { Reason, UsageSnapshot, UsageWindow } from "./contract";
 const TOOL_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "ChatGPT · Codex",
-  antigravity: "Antigravity(Gemini)",
 };
 /** 사용자가 키를 등록해야 조회하는 API 종량제. */
 const API_NAMES: Record<string, string> = {
@@ -16,7 +15,6 @@ const API_NAMES: Record<string, string> = {
 export const TOOL_ACCOUNT: Record<string, string> = {
   "claude-code": "Claude 계정",
   codex: "ChatGPT 계정",
-  antigravity: "Google 계정",
 };
 
 export const TOOL_IDS = Object.keys(TOOL_NAMES);
@@ -51,9 +49,7 @@ export function nextStep(provider: string, reason: Reason): string | null {
   return provider in API_NAMES && reason === "not_signed_in" ? "설정에서 Admin 키를 다시 등록하세요" : null;
 }
 
-export function windowLabel({ id, group: fullGroup, windowMinutes }: UsageWindow): string {
-  // "Gemini Models 7일"은 길어서 정작 중요한 기간이 잘린다. `tray.rs`의 `label`과 같아야 한다.
-  const group = fullGroup?.replace(/ models$/i, "") ?? null;
+export function windowLabel({ id, group, windowMinutes }: UsageWindow): string {
   if (id.endsWith("spend_limit")) return "지출 한도";
   if (id === "monthly_budget") return "월 예산";
   if (windowMinutes === null) return group ?? id;

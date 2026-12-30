@@ -8,8 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 use usage_core::{
-    Provider, Settings, Source, UsageSnapshot, antigravity, claude_code, codex, parse_statusline,
-    spend,
+    Provider, Settings, Source, UsageSnapshot, claude_code, codex, parse_statusline, spend,
 };
 
 fn text(value: &Value) -> String {
@@ -46,10 +45,6 @@ fn parse(provider: Provider, source: Source, input: &Value, observed_at: i64) ->
             }
         }
         Provider::Codex => codex::parse_response(&input.to_string(), observed_at),
-        Provider::Antigravity if input["exitCode"] == 0 => {
-            antigravity::parse_usage(&text(&input["stdout"]), observed_at)
-        }
-        Provider::Antigravity => antigravity::parse_failure(&text(&input["stderr"])),
     }
 }
 

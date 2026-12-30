@@ -1,6 +1,6 @@
 # AI Usage Widget
 
-Windows와 macOS 바탕화면에 띄우는 위젯. Claude Code, Codex(ChatGPT 플랜), Antigravity(구 Gemini CLI)의
+Windows와 macOS 바탕화면에 띄우는 위젯. Claude Code와 Codex(ChatGPT 플랜)의
 사용률, 남은 한도, 리셋 시각을 그래프로 보여준다. 키를 등록하면 OpenAI와 Claude API의 이번 달 지출도 보여준다.
 
 - 무엇을 만드는가: @docs/product.md

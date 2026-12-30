@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "provider": "antigravity",
+  "provider": "codex",
   "plan": null,
   "source": "cli",
   "status": "error",
@@ -8,8 +8,8 @@
   "observedAt": 1782763652,
   "windows": [
     {
-      "id": "gemini-weekly",
-      "group": "gemini",
+      "id": "codex:10080",
+      "group": null,
       "windowMinutes": 10080,
       "usedPercent": 6.22,
       "resetsAt": 1783324232,

@@ -21,9 +21,7 @@ test("모르는 사용률은 0%와 다르게 보인다", () => {
 test("창 이름은 기간으로 정한다", () => {
   expect(windowLabel(usageWindow({}))).toBe("5시간");
   expect(windowLabel(usageWindow({ windowMinutes: 10080 }))).toBe("7일");
-  expect(windowLabel(usageWindow({ windowMinutes: 10080, group: "gemini" }))).toBe("gemini 7일");
-  expect(windowLabel(usageWindow({ windowMinutes: 10080, group: "Gemini Models" }))).toBe("Gemini 7일");
-  expect(windowLabel(usageWindow({ windowMinutes: 10080, group: "Claude and GPT models" }))).toBe("Claude and GPT 7일");
+  expect(windowLabel(usageWindow({ windowMinutes: 10080, group: "Opus" }))).toBe("Opus 7일");
   expect(windowLabel(usageWindow({ id: "spend_limit", windowMinutes: null }))).toBe("지출 한도");
   expect(windowLabel(usageWindow({ id: "codex:spend_limit", windowMinutes: null }))).toBe("지출 한도");
 });

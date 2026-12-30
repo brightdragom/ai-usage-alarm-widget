@@ -83,7 +83,6 @@ fn installer(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::ClaudeCode => Some("https://claude.ai/install"),
         Provider::Codex => Some("https://chatgpt.com/codex/install"),
-        Provider::Antigravity => Some("https://antigravity.google/cli/install"),
         Provider::OpenAiApi | Provider::ClaudeApi => None,
     }
 }
@@ -146,7 +145,7 @@ fn sign_in(
 ) -> Result<(), ConnectError> {
     let args: &[&str] = match provider {
         Provider::ClaudeCode => &["auth", "login"],
-        Provider::Codex | Provider::Antigravity => &["login"],
+        Provider::Codex => &["login"],
         Provider::OpenAiApi | Provider::ClaudeApi => return Err(ConnectError::SignIn),
     };
     if cancelled.load(Ordering::Relaxed) {
@@ -158,8 +157,7 @@ fn sign_in(
             command
                 .args(args)
                 .env_remove("ANTHROPIC_API_KEY")
-                .env_remove("ANTHROPIC_AUTH_TOKEN")
-                .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+                .env_remove("ANTHROPIC_AUTH_TOKEN");
         })
         .map_err(|_| ConnectError::SignIn)?;
     match process.wait(cancelled) {
@@ -179,7 +177,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
-    const SIGNED_OUT: &str = "echo 'Error: Please sign in to view account usage.' >&2; exit 1";
+    const SIGNED_OUT: &str = r#"echo '{"loggedIn":false}'; exit 1"#;
 
     struct Bench {
         dir: tempfile::TempDir,
@@ -215,7 +213,7 @@ mod tests {
 
         fn connect(&self, cancelled: &AtomicBool) -> Result<(), ConnectError> {
             self.steps.borrow_mut().clear();
-            connect(&self.config, Provider::Antigravity, cancelled, |step| {
+            connect(&self.config, Provider::ClaudeCode, cancelled, |step| {
                 self.steps.borrow_mut().push(step);
             })
         }
@@ -227,13 +225,13 @@ mod tests {
         let bench = Bench::new();
         bench.script(
             "install.sh",
-            r#"[ "$CODEX_NON_INTERACTIVE" = 1 ] && mv download agy"#,
+            r#"[ "$CODEX_NON_INTERACTIVE" = 1 ] && mv download claude"#,
         );
         // 로그인 명령은 브라우저를 열고, 코드 입력도 함께 기다리다가, 로그인이 끝나면 종료한다.
         bench.script(
             "download",
             &format!(
-                r#"[ "$1" = login ] || {{ [ -e signed-in ] && exit 0; {SIGNED_OUT}; }}
+                r#"[ "$2" = login ] || {{ [ -e signed-in ] && exit 0; {SIGNED_OUT}; }}
                    (sleep 1; touch browser-still-open) >/dev/null 2>&1 &
                    exec 3<&0; (read -r code <&3 || touch input-closed) &
                    sleep 0.3; [ -e input-closed ] || touch signed-in"#
@@ -261,10 +259,10 @@ mod tests {
         bench.script("install.sh", "exit 0");
         assert_eq!(bench.connect(&go), Err(ConnectError::Install), "못 찾음");
 
-        bench.config.programs = vec![(Provider::Antigravity, "/nowhere/agy".into())];
+        bench.config.programs = vec![(Provider::ClaudeCode, "/nowhere/claude".into())];
         assert_eq!(bench.connect(&go), Err(ConnectError::WrongPath));
         bench.config.programs.clear();
-        bench.script("agy", SIGNED_OUT);
+        bench.script("claude", SIGNED_OUT);
         assert_eq!(bench.connect(&go), Err(ConnectError::SignIn));
     }
 
@@ -272,8 +270,8 @@ mod tests {
     fn cancelling_stops_the_sign_in() {
         let bench = Bench::new();
         bench.script(
-            "agy",
-            &format!(r#"[ "$1" = login ] && {{ echo $$ > pid; exec sleep 30; }}; {SIGNED_OUT}"#),
+            "claude",
+            &format!(r#"[ "$2" = login ] && {{ echo $$ > pid; exec sleep 30; }}; {SIGNED_OUT}"#),
         );
         let cancelled = AtomicBool::new(false);
         let path = bench.dir.path().join("pid");

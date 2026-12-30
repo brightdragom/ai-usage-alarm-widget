@@ -5,7 +5,7 @@ import { devCases, devSettings, devSource } from "./fixtures";
 import "./gallery.css";
 
 const find = (name: string) => devCases.find(([other]) => other === name)?.[1];
-const typical = ["claude-code/cli-model-scoped-and-credits", "codex/additional-limit", "antigravity/cli-signed-out", "openai-api/over-budget"]
+const typical = ["claude-code/cli-model-scoped-and-credits", "codex/additional-limit", "openai-api/over-budget"]
   .map(find)
   .filter((snapshot) => snapshot !== undefined);
 
@@ -28,11 +28,10 @@ function Sample({ title, snapshots, size, theme, changes }: SampleProps) {
   );
 }
 
-/** 연결된 도구, 로그인할 도구, 설치할 도구를 하나씩 담는다. */
+/** 연결된 도구와 로그인할 도구를 하나씩 담는다. */
 const connecting = [
   ["claude-code/cli-model-scoped-and-credits", "claude-code"],
   ["codex/not-signed-in", "codex"],
-  ["valid/not-installed", "antigravity"],
   ["openai-api/over-budget", "openai-api"],
 ].flatMap(([name = "", provider = ""]) => {
   const snapshot = find(name);

@@ -13,7 +13,7 @@ use std::process::{Command, ExitCode, Stdio};
 use usage_core::{Provider, Status, data_dir, parse_statusline, record_statusline, unix_now};
 
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
-const USAGE: &str = "사용법: usage-bridge <claude-code|antigravity> [--then <명령>]";
+const USAGE: &str = "사용법: usage-bridge claude-code [--then <명령>]";
 
 struct Args {
     provider: Provider,

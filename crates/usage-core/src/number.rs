@@ -12,11 +12,6 @@ pub(crate) fn percent(value: f64) -> f64 {
     ((value * 100.0).round() / 100.0).max(0.0) + 0.0
 }
 
-/// 남은 비율(0~1)을 사용률로 바꾼다.
-pub(crate) fn percent_from_remaining(fraction: f64) -> f64 {
-    percent((1.0 - fraction) * 100.0)
-}
-
 pub(crate) fn epoch(value: i64) -> Option<i64> {
     let seconds = if value >= MILLIS_THRESHOLD {
         value / 1000
@@ -55,8 +50,8 @@ mod tests {
 
     #[test]
     fn hides_floating_point_noise() {
-        assert_eq!(percent_from_remaining(0.86), 14.0);
-        assert_eq!(percent_from_remaining(1.000_000_1).to_string(), "0");
+        assert_eq!(percent(14.000_000_000_000_002), 14.0);
+        assert_eq!(percent(-0.000_01).to_string(), "0");
         assert_eq!(money(314.120_000_01).as_deref(), Some("314.12"));
         assert_eq!(money_from_cents(1234.0).as_deref(), Some("12.34"));
     }
