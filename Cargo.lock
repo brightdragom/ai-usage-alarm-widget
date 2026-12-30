@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ai-usage-widget"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "jiff",
  "open",
@@ -4392,7 +4392,7 @@ dependencies = [
 
 [[package]]
 name = "usage-bridge"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "usage-core"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dirs 7.0.0",
  "getrandom 0.4.4",
