@@ -1,7 +1,6 @@
 name: CI
 
-# 비공개 저장소의 무료 제공량(한 달 $12) 안에서 쓰려고 자동으로 돌리지 않는다.
-# 새 버전을 내보낼 때 한 번 실행한다: gh workflow run ci.yml --ref main
+# 자동으로 돌지 않는다. 새 버전을 내보낼 때 한 번 실행한다: gh workflow run ci.yml --ref main
 on: workflow_dispatch
 
 concurrency:
