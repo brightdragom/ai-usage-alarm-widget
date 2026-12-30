@@ -1,5 +1,9 @@
 //! 임계값을 넘었거나, 한도가 초기화됐거나, 곧 초기화된다는 알림.
 
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+use std::time::Duration;
+
 use jiff::{Timestamp, tz::TimeZone};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
@@ -7,7 +11,23 @@ use usage_core::{Alert, AlertKind};
 
 use crate::tray::{label, provider_name};
 
-pub fn show(app: &AppHandle, alert: &Alert) {
+/// 앱을 설치하고 처음 보내는 알림 두 개가 겹치면 Windows가 하나를 버릴 때가 있다(2026-12-30 확인).
+/// 플러그인은 다 보냈는지 알려 주지 않으므로 넉넉히 띄운다.
+const GAP: Duration = Duration::from_secs(1);
+
+/// 받은 알림을 하나씩 차례로 띄운다.
+pub fn start(app: AppHandle) -> Sender<Alert> {
+    let (sender, alerts) = mpsc::channel();
+    thread::spawn(move || {
+        for alert in alerts {
+            show(&app, &alert);
+            thread::sleep(GAP);
+        }
+    });
+    sender
+}
+
+fn show(app: &AppHandle, alert: &Alert) {
     let (title, body) = text(alert, TimeZone::system());
     let result = app.notification().builder().title(title).body(body).show();
     if let Err(error) = result {

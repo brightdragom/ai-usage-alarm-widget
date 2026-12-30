@@ -24,6 +24,7 @@ public static class Win {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
 
     static string Text(IntPtr window) { var text = new StringBuilder(256); GetWindowText(window, text, 256); return text.ToString(); }
@@ -536,6 +537,8 @@ Check '이전 버전을 제거하고 설치해도 자동 시작이 유지됨' {
 Check '크기가 여러 번 바뀐 뒤의 모서리' {
     foreach ($size in '크게', '작게', '보통') {
         if ([Win]::Find($settingsTitle) -eq [IntPtr]::Zero) { Press $widgetTitle '설정' }
+        # Windows는 창을 열 때마다 조금씩 오른쪽 아래에 놓는다. 위젯의 모서리를 덮지 않게 왼쪽 끝으로 옮긴다.
+        [Win]::SetWindowPos((Window $settingsTitle), [IntPtr]::Zero, 0, 0, 0, 0, 0x15) | Out-Null
         $choice = Element $settingsTitle '크기' 'ComboBox'
         $choice.SetFocus()
         [Windows.Forms.SendKeys]::SendWait($size.Substring(0, 1))

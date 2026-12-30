@@ -72,12 +72,15 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let events = handle.clone();
+    let alerts = notify::start(handle.clone());
     let monitor = Monitor::start(config, &settings, move |event| match event {
         Event::Changed => {
             tray::update(&events);
             let _ = events.emit(USAGE_CHANGED, ());
         }
-        Event::Alert(alert) => notify::show(&events, &alert),
+        Event::Alert(alert) => {
+            let _ = alerts.send(alert);
+        }
     })?;
     if app.state::<App>().monitor.set(monitor).is_err() {
         return Err(io::Error::other("setup이 두 번 실행됨").into());
